@@ -45,6 +45,12 @@ import { initAuth, googleSignIn, logout as authLogout, getAccessToken, getAuthEr
 import { saveBackupToGoogleDrive, loadBackupFromGoogleDrive } from '../utils/googleDriveSync';
 import { addBreakToAndroidCalendar, exportBreaksToICSFile } from '../utils/calendarService';
 import {
+  isNativeApp,
+  areNativeAlarmsScheduled,
+  requestNativeAlarmPermissions,
+  restoreNativeAlarmState,
+} from '../utils/nativeAlarms';
+import {
   saveBreakToGoogleSheets,
   fetchBreaksFromGoogleSheets,
   testGoogleSheetsConnection,
@@ -556,8 +562,19 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       lastVibratedMinuteRef.current = -1;
       setCurrentBreakSeconds(0);
       clearAppBadge();
+      // Każde zakończenie przerwy (Stop, Cofnij, wyczyszczenie, odrzucenie) anuluje alarmy systemowe.
+      if (isNativeApp()) {
+        cancelServiceWorkerAlarms();
+      }
     }
   }, [activeBreak]);
+
+  // Aplikacja natywna (APK): zgoda na powiadomienia przy starcie oraz odtworzenie stanu alarmów.
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    requestNativeAlarmPermissions();
+    restoreNativeAlarmState();
+  }, []);
 
   // Ensure Chrome never displays duplicate media player widget
   useEffect(() => {
@@ -773,14 +790,16 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       !warningAlarmFiredRef.current
     ) {
       warningAlarmFiredRef.current = true;
-      if (settings.soundAlertsEnabled) {
+      // Gdy alarm zaplanował już system Androida (APK), nie dublujemy dźwięku, wibracji i powiadomienia.
+      const warningHandledNatively = areNativeAlarmsScheduled();
+      if (settings.soundAlertsEnabled && !warningHandledNatively) {
         playWarningAlarm(settings.alarmVolume ?? 80);
       }
-      if (settings.vibrateEnabled !== false) {
+      if (settings.vibrateEnabled !== false && !warningHandledNatively) {
         triggerWarningVibration();
       }
 
-      if (settings.browserNotificationsEnabled) {
+      if (settings.browserNotificationsEnabled && !warningHandledNatively) {
         sendSystemNotification('⚠️ Zbliża się koniec przerwy!', {
           body: `Zostały tylko ${settings.warningMinutesBeforeEnd} minuty z limitu (${settings.dailyAllowanceMinutes} min). Czas wracać!`,
           tag: 'break-warning',
@@ -794,14 +813,15 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     // 2. Check 0 min limit alarm
     if (remainingSeconds <= 0 && !limitAlarmFiredRef.current) {
       limitAlarmFiredRef.current = true;
-      if (settings.soundAlertsEnabled) {
+      const limitHandledNatively = areNativeAlarmsScheduled();
+      if (settings.soundAlertsEnabled && !limitHandledNatively) {
         playLimitReachedAlarm(settings.alarmVolume ?? 80);
       }
-      if (settings.vibrateEnabled !== false) {
+      if (settings.vibrateEnabled !== false && !limitHandledNatively) {
         triggerLimitReachedVibration();
       }
 
-      if (settings.browserNotificationsEnabled) {
+      if (settings.browserNotificationsEnabled && !limitHandledNatively) {
         sendSystemNotification('⏰ Limit przerwy wykorzystany!', {
           body: `Twój limit ${settings.dailyAllowanceMinutes} minut na dzisiaj właśnie się skończył. Wracaj do pracy!`,
           tag: 'break-limit',
@@ -812,6 +832,29 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     }
   }, [activeBreak, remainingSeconds, settings]);
+
+  // Aplikacja natywna (APK): alarmy systemowe wyliczane z czasu startu przerwy.
+  // Planują się przy starcie przerwy, po restarcie aplikacji oraz gdy zmieni się
+  // czas startu, limit lub dzisiejsze zakończone przerwy.
+  useEffect(() => {
+    if (!isNativeApp() || !activeBreak) return;
+    const startMs = new Date(activeBreak.startTime).getTime();
+    if (Number.isNaN(startMs)) return;
+    const remainingAtStart = allowanceSeconds - todayCompletedSeconds;
+    const warningSec = settings.warningMinutesBeforeEnd * 60;
+    scheduleServiceWorkerAlarms({
+      warningTimeMs: startMs + (remainingAtStart - warningSec) * 1000,
+      limitTimeMs: startMs + remainingAtStart * 1000,
+      warningMinutes: settings.warningMinutesBeforeEnd,
+      allowanceMinutes: settings.dailyAllowanceMinutes,
+    });
+  }, [
+    activeBreak?.id,
+    activeBreak?.startTime,
+    todayCompletedSeconds,
+    settings.dailyAllowanceMinutes,
+    settings.warningMinutesBeforeEnd,
+  ]);
 
   // START BREAK
   const startBreak = async (note?: string) => {
@@ -869,13 +912,16 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const warningDelaySeconds = Math.max(0, totalRemainingAtStart - warningThresholdSeconds);
     const limitDelaySeconds = Math.max(0, totalRemainingAtStart);
 
-    const nowMs = Date.now();
-    scheduleServiceWorkerAlarms({
-      warningTimeMs: nowMs + warningDelaySeconds * 1000,
-      limitTimeMs: nowMs + limitDelaySeconds * 1000,
-      warningMinutes: settings.warningMinutesBeforeEnd,
-      allowanceMinutes: settings.dailyAllowanceMinutes,
-    });
+    // W aplikacji natywnej alarmy planuje osobny efekt (reaguje na activeBreak), więc tu tylko wersja webowa.
+    if (!isNativeApp()) {
+      const nowMs = Date.now();
+      scheduleServiceWorkerAlarms({
+        warningTimeMs: nowMs + warningDelaySeconds * 1000,
+        limitTimeMs: nowMs + limitDelaySeconds * 1000,
+        warningMinutes: settings.warningMinutesBeforeEnd,
+        allowanceMinutes: settings.dailyAllowanceMinutes,
+      });
+    }
 
     const webhookToUse = (settings.googleChatWebhookUrl && settings.googleChatWebhookUrl.trim()) || TEAM_SHARED_WEBHOOK;
     setLastWebhookStatus({ status: 'sending', message: 'Wysyłanie na Google Chat...' });

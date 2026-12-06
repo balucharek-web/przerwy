@@ -1,4 +1,5 @@
 import { formatDuration } from './dateUtils';
+import { isNativeApp, scheduleNativeAlarms, cancelNativeAlarms } from './nativeAlarms';
 
 const NOTIFICATION_TAG = 'przerwa-persistent-control';
 let controlChannel: BroadcastChannel | null = null;
@@ -261,6 +262,11 @@ export async function scheduleServiceWorkerAlarms(params: {
   warningMinutes: number;
   allowanceMinutes: number;
 }) {
+  // W aplikacji natywnej (APK) alarmy planuje system Androida, nie service worker.
+  if (isNativeApp()) {
+    await scheduleNativeAlarms(params);
+    return;
+  }
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
   try {
     const reg = await navigator.serviceWorker.ready;
@@ -283,6 +289,10 @@ export async function scheduleServiceWorkerAlarms(params: {
  * Cancels background alarms in Service Worker when break ends
  */
 export async function cancelServiceWorkerAlarms() {
+  if (isNativeApp()) {
+    await cancelNativeAlarms();
+    return;
+  }
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
   try {
     const reg = await navigator.serviceWorker.ready;
