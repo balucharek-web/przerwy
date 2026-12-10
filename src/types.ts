@@ -33,6 +33,9 @@ export interface UserSettings {
   appBadgeEnabled?: boolean; // default true: displays remaining break minutes badge on home screen app icon
   autoAddToCalendar?: boolean; // default false: automatically prompts/adds break event to Android Calendar upon stop
   googleSheetsUrl?: string; // Optional Google Apps Script Web App URL for sector Google Sheet sync
+  oneSignalEnabled?: boolean; // default true when configured: schedules real background OneSignal Web Push alarms
+  oneSignalAppId?: string; // Public OneSignal App ID (UUID)
+  oneSignalProxyUrl?: string; // Optional Cloudflare Worker proxy URL for static GitHub Pages hosting
 }
 
 export interface WebhookLog {

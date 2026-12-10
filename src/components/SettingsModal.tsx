@@ -66,6 +66,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
     sheetsSyncStatus,
     syncFromGoogleSheets,
     testGoogleSheets,
+    oneSignalStatus,
+    isOneSignalBusy,
+    refreshOneSignalStatus,
+    enableOneSignalPush,
+    sendTestOneSignalPush,
   } = useBreaks();
 
   const [userName, setUserName] = useState(settings.googleChatUserName);
@@ -104,6 +109,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
   const [copiedScript, setCopiedScript] = useState(false);
   const [testSheetsResult, setTestSheetsResult] = useState<{ success: boolean; message: string } | null>(null);
   const [isTestingSheets, setIsTestingSheets] = useState(false);
+
+  // OneSignal Web Push state
+  const [oneSignalEnabled, setOneSignalEnabled] = useState(settings.oneSignalEnabled !== false);
+  const [oneSignalAppId, setOneSignalAppId] = useState(settings.oneSignalAppId || '');
+  const [oneSignalProxyUrl, setOneSignalProxyUrl] = useState(settings.oneSignalProxyUrl || '');
+  const [showOneSignalGuide, setShowOneSignalGuide] = useState(false);
+  const [copiedWorker, setCopiedWorker] = useState(false);
+  const [oneSignalFeedback, setOneSignalFeedback] = useState<{ success: boolean; message: string } | null>(null);
 
   const handleTestSystemVibration = async () => {
     setVibrationTestState('sys-vibrating');
@@ -160,6 +173,59 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
     await syncFromGoogleSheets(true);
   };
 
+  const handleEnableOneSignal = async () => {
+    setOneSignalFeedback(null);
+    const effectiveProxy = oneSignalProxyUrl.trim() || googleSheetsUrl.trim();
+    const res = await enableOneSignalPush(oneSignalAppId.trim(), effectiveProxy);
+    setOneSignalFeedback(res);
+  };
+
+  const handleCheckOneSignal = async () => {
+    setOneSignalFeedback(null);
+    const effectiveProxy = oneSignalProxyUrl.trim() || googleSheetsUrl.trim();
+    updateSettings({
+      oneSignalAppId: oneSignalAppId.trim(),
+      oneSignalProxyUrl: oneSignalProxyUrl.trim(),
+      oneSignalEnabled,
+      ...(googleSheetsUrl.trim() !== (settings.googleSheetsUrl || '') ? { googleSheetsUrl: googleSheetsUrl.trim() } : {}),
+    });
+    const status = await refreshOneSignalStatus(oneSignalAppId.trim(), effectiveProxy);
+    if (status.appId && !oneSignalAppId.trim()) {
+      setOneSignalAppId(status.appId);
+    }
+    if (status.optedIn && status.backendConfigured) {
+      const modeLabel =
+        status.backendMode === 'apps_script'
+          ? 'Google Apps Script'
+          : status.backendMode === 'proxy'
+          ? 'Proxy'
+          : 'Serwer aplikacji';
+      setOneSignalFeedback({
+        success: true,
+        message: `Gotowe! Telefon jest zarejestrowany (${modeLabel}). Możesz teraz przetestować Push za 5s!`,
+      });
+    } else if (!status.backendConfigured) {
+      setOneSignalFeedback({
+        success: false,
+        message:
+          status.error ||
+          'Nie wykryto jeszcze połączenia ze skryptem Google Apps Script. Wklej nowy kod w Apps Script, dodaj właściwości ONESIGNAL_APP_ID i ONESIGNAL_REST_API_KEY i opublikuj Nową wersję.',
+      });
+    } else if (!status.optedIn) {
+      setOneSignalFeedback({
+        success: false,
+        message: 'Połączenie ze skryptem Google działa! Teraz kliknij „Włącz Push na telefonie”, aby zapisać ten telefon.',
+      });
+    }
+  };
+
+  const handleTestOneSignalDelayed = async () => {
+    setOneSignalFeedback(null);
+    const effectiveProxy = oneSignalProxyUrl.trim() || googleSheetsUrl.trim();
+    const res = await sendTestOneSignalPush(5, oneSignalAppId.trim(), effectiveProxy);
+    setOneSignalFeedback(res);
+  };
+
   const [saveSuccess, setSaveSuccess] = useState(false);
 
   if (!isOpen) return null;
@@ -190,6 +256,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
       appBadgeEnabled,
       autoAddToCalendar,
       googleSheetsUrl: googleSheetsUrl.trim(),
+      oneSignalEnabled,
+      oneSignalAppId: oneSignalAppId.trim(),
+      oneSignalProxyUrl: oneSignalProxyUrl.trim(),
     });
 
     setSaveSuccess(true);
@@ -667,6 +736,246 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                     </div>
                     <p className="text-[10px] text-slate-500">
                       Plik ze skryptem możesz też pobrać bezpośrednio: <a href="./google-apps-script.js" download="google-apps-script.js" className="text-emerald-400 underline">pobierz google-apps-script.js</a>
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Section: OneSignal Real Background Web Push (Działa przy zminimalizowanej aplikacji!) */}
+          <div className="p-4 rounded-2xl bg-gradient-to-br from-violet-950/40 via-slate-900 to-slate-900 border border-violet-500/30 space-y-3 shadow-lg">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-violet-500/20 text-violet-400 flex items-center justify-center font-bold shrink-0">
+                  <Bell className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="text-xs font-bold text-white flex items-center gap-1.5 flex-wrap">
+                    Prawdziwe powiadomienia Push (OneSignal)
+                    <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-semibold border ${
+                      oneSignalStatus.optedIn && oneSignalStatus.backendConfigured
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                        : 'bg-violet-500/20 text-violet-300 border-violet-500/30'
+                    }`}>
+                      {oneSignalStatus.optedIn && oneSignalStatus.backendConfigured ? 'Aktywne w tle' : 'Bez zamrażania'}
+                    </span>
+                  </h4>
+                  <p className="text-[10px] text-slate-400">
+                    Budzi telefon z dźwiękiem i wibracją o końcu przerwy nawet po zminimalizowaniu lub zamknięciu Chrome
+                  </p>
+                </div>
+              </div>
+
+              <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={oneSignalEnabled}
+                  onChange={(e) => setOneSignalEnabled(e.target.checked)}
+                  className="sr-only peer"
+                />
+                <div className="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-violet-500"></div>
+              </label>
+            </div>
+
+            <div className="space-y-2.5">
+              {googleSheetsUrl.trim() && !oneSignalProxyUrl.trim() && (
+                <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-200 flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>
+                    Używa automatycznie Twojego skryptu <strong>Google Apps Script</strong> z sekcji Arkusz Google — nie potrzebujesz żadnego dodatkowego konta ani serwera!
+                  </span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-2">
+                <div>
+                  <label className="block text-slate-300 font-medium mb-1 text-[11px]">
+                    OneSignal App ID <span className="text-slate-500 font-normal">(opcjonalnie — pobiera się sam ze skryptu Google)</span>
+                  </label>
+                  <input
+                    type="text"
+                    placeholder={oneSignalStatus.appId || 'np. 12345678-abcd-4ef0-9123-456789abcdef'}
+                    value={oneSignalAppId}
+                    onChange={(e) => setOneSignalAppId(e.target.value)}
+                    className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-xs font-mono focus:outline-none focus:border-violet-500 placeholder:text-slate-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-slate-300 font-medium mb-1 text-[11px]">
+                    Adres skryptu Google Apps Script{' '}
+                    <span className="text-slate-500 font-normal">
+                      {googleSheetsUrl.trim() ? '(zostaw puste, jeśli używasz skryptu z Arkusza wyżej)' : '(adres /exec z Apps Script)'}
+                    </span>
+                  </label>
+                  <input
+                    type="url"
+                    placeholder={googleSheetsUrl.trim() || 'https://script.google.com/macros/s/.../exec'}
+                    value={oneSignalProxyUrl}
+                    onChange={(e) => setOneSignalProxyUrl(e.target.value)}
+                    className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-xs font-mono focus:outline-none focus:border-violet-500 placeholder:text-slate-600"
+                  />
+                  <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
+                    Tajny klucz REST API z OneSignal zapisujesz wyłącznie w Ustawieniach projektu Google Apps Script — nigdy nie jest widoczny w przeglądarce.
+                  </p>
+                </div>
+              </div>
+
+              {/* Status połączenia i urządzenia */}
+              <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-300 bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2">
+                <span className="flex items-center gap-1">
+                  <span className={`w-2 h-2 rounded-full ${oneSignalStatus.backendConfigured ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                  Połączenie Push:{' '}
+                  <strong>
+                    {oneSignalStatus.backendConfigured
+                      ? oneSignalStatus.backendMode === 'apps_script'
+                        ? 'Google Apps Script OK'
+                        : oneSignalStatus.backendMode === 'proxy'
+                        ? 'Proxy OK'
+                        : 'Serwer OK'
+                      : 'Brak połączenia'}
+                  </strong>
+                </span>
+                <span className="text-slate-600">•</span>
+                <span className="flex items-center gap-1">
+                  <span className={`w-2 h-2 rounded-full ${oneSignalStatus.optedIn ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+                  Ten telefon: <strong>{oneSignalStatus.optedIn ? 'Zarejestrowany' : 'Niezarejestrowany'}</strong>
+                </span>
+              </div>
+
+              {/* Akcje: Włącz na telefonie, Test 5s (zminimalizuj), Instrukcja */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={handleEnableOneSignal}
+                  disabled={isOneSignalBusy}
+                  className="py-2 px-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 active:scale-95 shadow-sm"
+                >
+                  <Bell className="w-3.5 h-3.5" />
+                  <span>{oneSignalStatus.optedIn ? 'Odśwież telefon' : 'Włącz Push na telefonie'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleTestOneSignalDelayed}
+                  disabled={isOneSignalBusy || !oneSignalStatus.optedIn || !oneSignalStatus.backendConfigured}
+                  className="py-2 px-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-40 active:scale-95"
+                  title="Wyśle prawdziwe powiadomienie za 5 sekund — kliknij i od razu zminimalizuj aplikację!"
+                >
+                  <Send className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Test Push za 5s</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowOneSignalGuide(!showOneSignalGuide)}
+                  className="py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95"
+                >
+                  <Info className="w-3.5 h-3.5 text-amber-400" />
+                  <span>{showOneSignalGuide ? 'Ukryj instrukcję' : 'Instrukcja (1 konto)'}</span>
+                </button>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleCheckOneSignal}
+                  disabled={isOneSignalBusy}
+                  className="text-[11px] text-violet-300 hover:text-violet-200 underline cursor-pointer disabled:opacity-50"
+                >
+                  {isOneSignalBusy ? 'Sprawdzam połączenie...' : 'Sprawdź połączenie ze skryptem Google'}
+                </button>
+              </div>
+
+              {oneSignalFeedback && (
+                <div className={`p-2.5 rounded-xl border text-xs flex items-start gap-2 animate-in fade-in ${
+                  oneSignalFeedback.success
+                    ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-200'
+                    : 'bg-rose-500/15 border-rose-500/30 text-rose-200'
+                }`}>
+                  {oneSignalFeedback.success ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  )}
+                  <p className="text-[11px] leading-relaxed whitespace-pre-line">{oneSignalFeedback.message}</p>
+                </div>
+              )}
+
+              {showOneSignalGuide && (
+                <div className="mt-2 p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-3 text-xs text-slate-300 animate-in fade-in">
+                  <h5 className="font-bold text-white flex items-center gap-1.5 text-xs">
+                    <Sparkles className="w-3.5 h-3.5 text-violet-400" />
+                    Konfiguracja w 3 minuty (tylko 1 konto OneSignal + Twój Google Apps Script):
+                  </h5>
+                  <ol className="list-decimal pl-4 space-y-1.5 text-[11px] text-slate-300">
+                    <li>
+                      Załóż darmowe konto na{' '}
+                      <a href="https://onesignal.com" target="_blank" rel="noopener noreferrer" className="text-violet-400 underline font-semibold">
+                        onesignal.com
+                      </a>{' '}
+                      (możesz zalogować się przez Google) i utwórz aplikację typu <strong>Web</strong>.
+                    </li>
+                    <li>
+                      W konfiguracji Web wpisz <strong>Site URL</strong>:{' '}
+                      <code className="text-amber-300">https://balucharek-web.github.io</code>, a w sekcji <em>Advanced / Customize service worker</em> wpisz ścieżkę{' '}
+                      <code>przerwy/push/onesignal/OneSignalSDKWorker.js</code> i scope <code>/przerwy/push/onesignal/</code>.
+                    </li>
+                    <li>
+                      W OneSignal wejdź w <strong>Settings → Keys &amp; IDs</strong> — stamtąd skopiujesz <strong>App ID</strong> oraz <strong>REST API Key</strong>.
+                    </li>
+                    <li>
+                      Otwórz swój projekt <strong>Apps Script</strong> (w Arkuszu Google: <em>Rozszerzenia → Apps Script</em>, albo nowy na{' '}
+                      <a href="https://script.new" target="_blank" rel="noopener noreferrer" className="text-emerald-400 underline font-semibold">
+                        script.new
+                      </a>
+                      ):
+                      <ul className="list-disc pl-4 mt-1 space-y-1 text-slate-400">
+                        <li>Wklej najnowszy kod skryptu (przycisk poniżej) i zapisz dyskietką.</li>
+                        <li>
+                          Kliknij ikonę koła zębatego <strong>Ustawienia projektu</strong> (lewe menu) → zjedź na dół do <strong>Właściwości skryptu</strong> → dodaj dwie pozycje:
+                          <br />
+                          <code className="text-violet-300">ONESIGNAL_APP_ID</code> oraz <code className="text-violet-300">ONESIGNAL_REST_API_KEY</code> i kliknij <strong>Zapisz</strong>.
+                        </li>
+                        <li>
+                          Kliknij <strong>Wdróż → Zarządzaj wdrożeniami → Ołówek → Wersja: Nowa wersja → Wdróż</strong> (albo <em>Nowe wdrożenie</em> z dostępem: <strong className="text-emerald-300">Każdy / Anyone</strong>) i zaakceptuj uprawnienie Google.
+                        </li>
+                      </ul>
+                    </li>
+                    <li>
+                      Wróć tutaj, kliknij <strong>Sprawdź połączenie</strong> → <strong>Włącz Push na telefonie</strong> → <strong>Test Push za 5s</strong> i od razu zminimalizuj aplikację!
+                    </li>
+                  </ol>
+
+                  <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-200 leading-relaxed">
+                    <strong>Głośny dźwięk na Androidzie:</strong> Gdy przyjdzie pierwsze powiadomienie Push, przytrzymaj je palcem → <em>Ustawienia</em> → <em>Dźwięk</em> i wybierz głośny dzwonek/alarm dla PrzerwaPro!
+                  </div>
+
+                  <div className="pt-1">
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[11px] font-semibold text-slate-400">Aktualny kod Google Apps Script (Arkusz + Push):</span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const res = await fetch('./google-apps-script.js');
+                            const text = await res.text();
+                            await navigator.clipboard.writeText(text);
+                            setCopiedWorker(true);
+                            setTimeout(() => setCopiedWorker(false), 2500);
+                          } catch {
+                            setCopiedWorker(false);
+                          }
+                        }}
+                        className="py-1 px-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-bold text-[10px] flex items-center gap-1 transition cursor-pointer shadow-sm active:scale-95"
+                      >
+                        {copiedWorker ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        <span>{copiedWorker ? '✓ Skopiowano skrypt!' : 'Kopiuj kod Apps Script'}</span>
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-slate-500">
+                      Lub pobierz plik: <a href="./google-apps-script.js" download="google-apps-script.js" className="text-violet-400 underline">google-apps-script.js</a>
                     </p>
                   </div>
                 </div>

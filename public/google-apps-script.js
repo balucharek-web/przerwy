@@ -1,21 +1,32 @@
 /**
  * =========================================================================
- * PRZERWAPRO - SKRYPT GOOGLE APPS SCRIPT DLA ARKUSZA GOOGLE
+ * PRZERWAPRO - SKRYPT GOOGLE APPS SCRIPT (ARKUSZ GOOGLE + POWIADOMIENIA PUSH)
  * =========================================================================
- * 
+ *
+ * Jeden wspólny skrypt obsługuje:
+ * 1) Zapis i odczyt przerw w Twoim prywatnym Arkuszu Google (miesięczne zakładki)
+ * 2) Prawdziwe powiadomienia Push w tle przez OneSignal (bez Cloudflare i bez serwerów!)
+ *
  * Instrukcja wdrożenia w 2 minuty:
- * 1. Otwórz swój prywatny Arkusz Google na Dysku.
- * 2. W menu górnym kliknij: Rozszerzenia -> Apps Script.
+ * 1. Otwórz swój prywatny Arkusz Google na Dysku (lub utwórz sam skrypt na script.new).
+ * 2. W menu górnym Arkusza kliknij: Rozszerzenia -> Apps Script.
  * 3. Skasuj wszystko co tam jest i wklej PONIŻSZY kod w całości.
  * 4. Kliknij ikonę dyskietki (Zapisz projekt).
- * 5. W prawym górnym rogu kliknij niebieski przycisk: Wdróż (Deploy) -> Nowe wdrożenie (New deployment).
- * 6. Wybierz typ: Aplikacja internetowa (Web app).
- * 7. Skonfiguruj uprawnienia:
- *    - Opis: PrzerwaPro Synchronizacja
+ *
+ * (OPCJONALNIE - dla prawdziwych powiadomień Push OneSignal):
+ * 4a. W lewym menu Apps Script kliknij ikonę koła zębatego: "Ustawienia projektu".
+ * 4b. Zjedź na sam dół do sekcji "Właściwości skryptu" (Script Properties).
+ * 4c. Dodaj dwie właściwości i kliknij "Zapisz właściwości skryptu":
+ *     - ONESIGNAL_APP_ID        -> Twój App ID z OneSignal (Settings -> Keys & IDs)
+ *     - ONESIGNAL_REST_API_KEY  -> Twój REST API Key z OneSignal
+ *
+ * 5. W prawym górnym rogu kliknij: Wdróż (Deploy) -> Nowe wdrożenie (New deployment)
+ *    (lub jeśli już wcześniej wdrażałeś: Zarządzaj wdrożeniami -> Ołówek -> Wersja: Nowa wersja).
+ * 6. Wybierz typ: Aplikacja internetowa (Web app) i ustaw:
  *    - Wykonaj jako: Ja (Twój adres e-mail)
- *    - Kto ma dostęp: Każdy (Anyone)  <--- BARDZO WAŻNE! Dzięki temu koledzy z sektora nie muszą się logować!
- * 8. Kliknij "Wdróż", zaakceptuj standardowe uprawnienia Google i SKOPIUJ "Adres URL aplikacji internetowej" (kończący się na /exec).
- * 9. Wklej ten adres w aplikacji PrzerwaPro w Ustawieniach. Gotowe!
+ *    - Kto ma dostęp: Każdy (Anyone)  <--- BARDZO WAŻNE!
+ * 7. Kliknij "Wdróż", zaakceptuj uprawnienia Google i SKOPIUJ "Adres URL aplikacji internetowej" (/exec).
+ * 8. Wklej ten adres w aplikacji PrzerwaPro w Ustawieniach. Gotowe!
  */
 
 const POLISH_MONTHS = [
@@ -24,24 +35,94 @@ const POLISH_MONTHS = [
 ];
 
 const RAW_DATA_SHEET_NAME = '_BazaDanych_';
+const ONESIGNAL_API_URL = 'https://api.onesignal.com/notifications';
+const ONESIGNAL_ID_REGEX = /^[a-zA-Z0-9_-]{8,128}$/;
+
+function getOneSignalConfig_() {
+  const props = PropertiesService.getScriptProperties();
+  const appId = (props.getProperty('ONESIGNAL_APP_ID') || '').trim();
+  const restApiKey = (props.getProperty('ONESIGNAL_REST_API_KEY') || '').trim();
+  return {
+    appId: appId,
+    restApiKey: restApiKey,
+    configured: Boolean(appId && restApiKey)
+  };
+}
+
+function callOneSignalCreate_(appId, restApiKey, payload) {
+  const body = Object.assign({ app_id: appId }, payload);
+  const response = UrlFetchApp.fetch(ONESIGNAL_API_URL, {
+    method: 'post',
+    contentType: 'application/json; charset=utf-8',
+    headers: {
+      Authorization: 'Key ' + restApiKey,
+      Accept: 'application/json'
+    },
+    payload: JSON.stringify(body),
+    muteHttpExceptions: true
+  });
+
+  const status = response.getResponseCode();
+  let data = {};
+  try {
+    data = JSON.parse(response.getContentText() || '{}');
+  } catch (err) {
+    data = { raw: response.getContentText() };
+  }
+
+  return {
+    ok: status >= 200 && status < 300,
+    status: status,
+    data: data
+  };
+}
 
 function doGet(e) {
   try {
-    const params = e.parameter || {};
+    const params = (e && e.parameter) || {};
     const action = params.action || 'ping';
     const callback = params.callback;
+
+    // 1. Sprawdzenie konfiguracji OneSignal (nigdy nie zwraca tajnego REST API Key!)
+    if (action === 'onesignal_config') {
+      const osCfg = getOneSignalConfig_();
+      return jsonResponse({
+        success: true,
+        configured: osCfg.configured,
+        appId: osCfg.configured ? osCfg.appId : null,
+        provider: 'apps_script',
+        message: osCfg.configured
+          ? 'Połączenie z OneSignal przez Google Apps Script jest gotowe!'
+          : 'Brak właściwości ONESIGNAL_APP_ID lub ONESIGNAL_REST_API_KEY w Ustawieniach projektu Apps Script.'
+      }, callback);
+    }
+
     const ss = SpreadsheetApp.getActiveSpreadsheet();
 
     if (action === 'ping') {
+      const osCfg = getOneSignalConfig_();
+      if (!ss) {
+        return jsonResponse({
+          success: true,
+          message: 'Skrypt PrzerwaPro działa (tryb samodzielny bez Arkusza).',
+          spreadsheetTitle: 'Skrypt samodzielny',
+          sheets: [],
+          oneSignalConfigured: osCfg.configured
+        }, callback);
+      }
       return jsonResponse({
         success: true,
         message: 'Połączenie z Arkuszem PrzerwaPro działa prawidłowo!',
         spreadsheetTitle: ss.getName(),
-        sheets: ss.getSheets().map(s => s.getName())
+        sheets: ss.getSheets().map(function (s) { return s.getName(); }),
+        oneSignalConfigured: osCfg.configured
       }, callback);
     }
 
     if (action === 'get_breaks') {
+      if (!ss) {
+        return jsonResponse({ success: false, message: 'Ten skrypt nie jest przypisany do Arkusza Google.' }, callback);
+      }
       const targetUser = (params.userName || '').trim().toLowerCase();
       const rawSheet = ss.getSheetByName(RAW_DATA_SHEET_NAME);
       if (!rawSheet || rawSheet.getLastRow() < 2) {
@@ -54,7 +135,7 @@ function doGet(e) {
       for (let i = 1; i < rows.length; i++) {
         const row = rows[i];
         const rowUser = String(row[1] || '').trim().toLowerCase();
-        
+
         // Filtruj według użytkownika lub zwróć wszystkie dla sektora
         if (!targetUser || targetUser === 'all' || rowUser === targetUser) {
           breaks.push({
@@ -70,7 +151,9 @@ function doGet(e) {
       }
 
       // Sortuj od najnowszych
-      breaks.sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime());
+      breaks.sort(function (a, b) {
+        return new Date(b.startTime).getTime() - new Date(a.startTime).getTime();
+      });
 
       return jsonResponse({
         success: true,
@@ -80,14 +163,14 @@ function doGet(e) {
 
     return jsonResponse({ success: false, message: 'Nieznana akcja: ' + action }, callback);
   } catch (err) {
-    return jsonResponse({ success: false, message: 'Błąd skryptu: ' + err.toString() }, callback);
+    return jsonResponse({ success: false, message: 'Błąd skryptu: ' + err.toString() }, e && e.parameter ? e.parameter.callback : null);
   }
 }
 
 function doPost(e) {
   try {
     let data = {};
-    const contents = e.postData ? e.postData.contents : '';
+    const contents = e && e.postData ? e.postData.contents : '';
     if (contents) {
       try {
         data = JSON.parse(contents);
@@ -96,8 +179,8 @@ function doPost(e) {
       }
     }
 
-    // Support standard HTML form submission (allows browser to pass ADEO SSO credentials via hidden iframe!)
-    if (!data.action && e.parameter) {
+    // Support standard HTML form submission (allows browser to pass SSO credentials via hidden iframe)
+    if (!data.action && e && e.parameter) {
       data = e.parameter;
       if (typeof data.break === 'string') {
         try {
@@ -108,6 +191,24 @@ function doPost(e) {
 
     const action = data.action || 'record_break';
 
+    // =========================================================================
+    // AKCJE ONESIGNAL WEB PUSH (Planowanie, Anulowanie, Test)
+    // =========================================================================
+    if (action === 'onesignal_schedule') {
+      return handleOneSignalSchedule_(data);
+    }
+
+    if (action === 'onesignal_cancel') {
+      return handleOneSignalCancel_(data);
+    }
+
+    if (action === 'onesignal_test') {
+      return handleOneSignalTest_(data);
+    }
+
+    // =========================================================================
+    // AKCJA ZAPISU PRZERWY DO ARKUSZA GOOGLE
+    // =========================================================================
     if (action === 'record_break') {
       const userName = (data.userName || 'Pracownik').trim();
       const b = data.break || {};
@@ -119,6 +220,9 @@ function doPost(e) {
       const breakId = b.id || ('brk_' + Date.now());
 
       const ss = SpreadsheetApp.getActiveSpreadsheet();
+      if (!ss) {
+        return jsonResponse({ success: false, message: 'Ten skrypt nie jest przypisany do Arkusza Google.' });
+      }
 
       // 1. Zapis do technicznej bazy danych (do szybkiego pobierania historii)
       recordIntoRawDatabase(ss, breakId, userName, startTime, endTime, durationSeconds, note, dayKey);
@@ -128,11 +232,11 @@ function doPost(e) {
 
       const respObj = {
         success: true,
-        message: 'Zapisano przerwę dla: ' + userName + ' w Arkuszu Google (ADEO)!'
+        message: 'Zapisano przerwę dla: ' + userName + ' w Arkuszu Google!'
       };
 
       // Jeśli wywołanie przyszło z ukrytego formularza w ramce iframe, zwróć HTML z postMessage
-      if (data.format === 'html' || (e.parameter && e.parameter.format === 'html')) {
+      if (data.format === 'html' || (e && e.parameter && e.parameter.format === 'html')) {
         return HtmlService.createHtmlOutput(
           '<!DOCTYPE html><html><body><script>' +
           'window.parent.postMessage({ type: "PRZERWAPRO_SHEET_SAVED", success: true, message: "' + respObj.message + '" }, "*");' +
@@ -145,8 +249,170 @@ function doPost(e) {
 
     return jsonResponse({ success: false, message: 'Nieznana akcja POST: ' + action });
   } catch (err) {
-    return jsonResponse({ success: false, message: 'Błąd zapisu w Arkuszu: ' + err.toString() });
+    return jsonResponse({ success: false, message: 'Błąd wykonania skryptu: ' + err.toString() });
   }
+}
+
+function handleOneSignalSchedule_(data) {
+  const cfg = getOneSignalConfig_();
+  if (!cfg.configured) {
+    return jsonResponse({
+      success: false,
+      message: 'Dodaj właściwości ONESIGNAL_APP_ID i ONESIGNAL_REST_API_KEY w Ustawieniach projektu Apps Script.'
+    });
+  }
+
+  const subscriptionId = String(data.subscriptionId || '').trim();
+  if (!ONESIGNAL_ID_REGEX.test(subscriptionId)) {
+    return jsonResponse({ success: false, message: 'Brak prawidłowego identyfikatora urządzenia (subscriptionId).' });
+  }
+
+  const safeWarningMin = Math.max(1, Math.min(60, Number(data.warningMinutes) || 3));
+  const safeAllowanceMin = Math.max(1, Math.min(240, Number(data.allowanceMinutes) || 30));
+  const safeAppUrl = (typeof data.appUrl === 'string' && data.appUrl.indexOf('https://') === 0) ? data.appUrl : null;
+
+  const now = Date.now();
+  const maxFuture = now + 24 * 60 * 60 * 1000;
+  const notificationIds = [];
+  const errors = [];
+
+  function scheduleOne(isoTime, title, message, topic) {
+    if (typeof isoTime !== 'string') return;
+    const ts = Date.parse(isoTime);
+    if (isNaN(ts) || ts <= now + 5000 || ts > maxFuture) return;
+
+    const payload = {
+      include_subscription_ids: [subscriptionId],
+      target_channel: 'push',
+      headings: { pl: title, en: title },
+      contents: { pl: message, en: message },
+      send_after: new Date(ts).toISOString(),
+      priority: 10,
+      ttl: 3600,
+      web_push_topic: topic
+    };
+    if (safeAppUrl) {
+      payload.web_url = safeAppUrl;
+    }
+
+    const result = callOneSignalCreate_(cfg.appId, cfg.restApiKey, payload);
+    if (result.ok && result.data && typeof result.data.id === 'string') {
+      notificationIds.push(result.data.id);
+    } else {
+      errors.push((result.data && result.data.errors) || ('HTTP ' + result.status));
+    }
+  }
+
+  scheduleOne(
+    data.warningTimeIso,
+    '⚠️ Zbliża się koniec przerwy!',
+    'Zostały tylko ' + safeWarningMin + ' min z limitu (' + safeAllowanceMin + ' min). Czas wracać!',
+    'przerwapro-warning'
+  );
+
+  scheduleOne(
+    data.limitTimeIso,
+    '⏰ Koniec przerwy! Limit wykorzystany!',
+    'Twój limit ' + safeAllowanceMin + ' min właśnie się skończył. Wracaj na stanowisko!',
+    'przerwapro-limit'
+  );
+
+  return jsonResponse({
+    success: notificationIds.length > 0,
+    notificationIds: notificationIds,
+    errors: errors.length > 0 ? errors : undefined
+  });
+}
+
+function handleOneSignalCancel_(data) {
+  const cfg = getOneSignalConfig_();
+  if (!cfg.configured) {
+    return jsonResponse({ success: false, cancelled: [] });
+  }
+
+  const rawIds = Array.isArray(data.notificationIds) ? data.notificationIds.slice(0, 5) : [];
+  const cancelled = [];
+
+  for (let i = 0; i < rawIds.length; i++) {
+    const id = String(rawIds[i] || '').trim();
+    if (!ONESIGNAL_ID_REGEX.test(id)) continue;
+    try {
+      const cancelUrl = ONESIGNAL_API_URL + '/' + encodeURIComponent(id) + '?app_id=' + encodeURIComponent(cfg.appId);
+      const response = UrlFetchApp.fetch(cancelUrl, {
+        method: 'delete',
+        headers: {
+          Authorization: 'Key ' + cfg.restApiKey,
+          Accept: 'application/json'
+        },
+        muteHttpExceptions: true
+      });
+      if (response.getResponseCode() >= 200 && response.getResponseCode() < 300) {
+        cancelled.push(id);
+      }
+    } catch (err) {
+      // Powiadomienie mogło już zostać wysłane
+    }
+  }
+
+  return jsonResponse({ success: true, cancelled: cancelled });
+}
+
+function handleOneSignalTest_(data) {
+  const cfg = getOneSignalConfig_();
+  if (!cfg.configured) {
+    return jsonResponse({
+      success: false,
+      message: 'Brak właściwości ONESIGNAL_APP_ID i ONESIGNAL_REST_API_KEY w Ustawieniach projektu Apps Script.'
+    });
+  }
+
+  const subscriptionId = String(data.subscriptionId || '').trim();
+  if (!ONESIGNAL_ID_REGEX.test(subscriptionId)) {
+    return jsonResponse({ success: false, message: 'Brak prawidłowego identyfikatora urządzenia (subscriptionId).' });
+  }
+
+  const clampedDelay = Math.max(0, Math.min(60, Number(data.delaySeconds) || 0));
+  const safeAppUrl = (typeof data.appUrl === 'string' && data.appUrl.indexOf('https://') === 0) ? data.appUrl : null;
+
+  const payload = {
+    include_subscription_ids: [subscriptionId],
+    target_channel: 'push',
+    headings: {
+      pl: '🔔 Test Push PrzerwaPro działa!',
+      en: '🔔 Test Push PrzerwaPro works!'
+    },
+    contents: {
+      pl: clampedDelay > 0
+        ? 'Powiadomienie dotarło z opóźnieniem ' + clampedDelay + 's — działa nawet przy zminimalizowanej aplikacji!'
+        : 'Prawdziwe powiadomienia Push (OneSignal) są aktywne z dźwiękiem systemowym!',
+      en: 'OneSignal Push notifications are active!'
+    },
+    priority: 10,
+    ttl: 300
+  };
+
+  if (clampedDelay > 0) {
+    payload.send_after = new Date(Date.now() + clampedDelay * 1000).toISOString();
+  }
+  if (safeAppUrl) {
+    payload.web_url = safeAppUrl;
+  }
+
+  const result = callOneSignalCreate_(cfg.appId, cfg.restApiKey, payload);
+  if (result.ok && result.data && result.data.id) {
+    return jsonResponse({
+      success: true,
+      notificationId: result.data.id,
+      message: clampedDelay > 0
+        ? 'Zaplanowano testowe powiadomienie za ' + clampedDelay + ' sekund! Teraz zminimalizuj aplikację i poczekaj na dźwięk.'
+        : 'Wysłano testowe powiadomienie Push!'
+    });
+  }
+
+  return jsonResponse({
+    success: false,
+    message: 'Błąd OneSignal (' + result.status + '): ' + JSON.stringify((result.data && result.data.errors) || result.data)
+  });
 }
 
 /**
@@ -158,7 +424,7 @@ function recordIntoRawDatabase(ss, breakId, userName, startTime, endTime, durati
     sheet = ss.insertSheet(RAW_DATA_SHEET_NAME);
     sheet.hideSheet(); // ukryta przed przypadkowym zepsuciem
     sheet.appendRow([
-      'ID', 'Użytkownik', 'Data_ISO', 'Start_ISO', 'Koniec_ISO', 
+      'ID', 'Użytkownik', 'Data_ISO', 'Start_ISO', 'Koniec_ISO',
       'Czas_Sekundy', 'Notatka', 'DayKey', 'Data_Utworzenia'
     ]);
     sheet.getRange(1, 1, 1, 9).setFontWeight('bold').setBackground('#334155').setFontColor('#ffffff');
@@ -252,11 +518,11 @@ function recordIntoVisualMonthlySheet(ss, userName, startTime, endTime, duration
   }
 
   // Formatuj daty i godziny
-  const pad = (n) => String(n).padStart(2, '0');
+  const pad = function (n) { return String(n).padStart(2, '0'); };
   const dateStr = startTime.getFullYear() + '-' + pad(startTime.getMonth() + 1) + '-' + pad(startTime.getDate());
   const startStr = pad(startTime.getHours()) + ':' + pad(startTime.getMinutes());
   const endStr = pad(endTime.getHours()) + ':' + pad(endTime.getMinutes());
-  
+
   const minutes = Math.floor(durationSeconds / 60);
   const seconds = durationSeconds % 60;
   const durationStr = minutes + ' min' + (seconds > 0 ? (' ' + seconds + 's') : '') + (note ? (' (' + note + ')') : '');

@@ -50,7 +50,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({ isOpen, onClose }) => {
   // Dane do zakodowania w kodzie QR
   const qrData = qrMode === 'webhook_only'
     ? currentWebhook
-    : `${GITHUB_PAGES_BASE_URL}?webhook=${encodeURIComponent(currentWebhook)}${settings.googleSheetsUrl ? `&sheets=${encodeURIComponent(settings.googleSheetsUrl)}` : ''}`;
+    : `${GITHUB_PAGES_BASE_URL}?webhook=${encodeURIComponent(currentWebhook)}${settings.googleSheetsUrl ? `&sheets=${encodeURIComponent(settings.googleSheetsUrl)}` : ''}${settings.oneSignalAppId ? `&os_app=${encodeURIComponent(settings.oneSignalAppId)}` : ''}${settings.oneSignalProxyUrl ? `&os_proxy=${encodeURIComponent(settings.oneSignalProxyUrl)}` : ''}`;
 
   // Link do generatora QR
   const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(qrData)}&color=f59e0b&bgcolor=0f172a&margin=2`;
@@ -107,26 +107,36 @@ export const ShareModal: React.FC<ShareModalProps> = ({ isOpen, onClose }) => {
             qrbox: { width: 220, height: 220 },
           },
           (decodedText) => {
-            // Rozpoznaj czy kod to bezpośredni webhook czy link z parametrem ?webhook=
+            // Rozpoznaj czy kod to bezpośredni webhook czy link z parametrami konfiguracji
             let targetWebhook = decodedText.trim();
             let targetSheetsUrl = '';
+            let targetOsApp = '';
+            let targetOsProxy = '';
 
-            if (decodedText.includes('webhook=') || decodedText.includes('sheets=')) {
+            if (decodedText.includes('webhook=') || decodedText.includes('sheets=') || decodedText.includes('os_app=') || decodedText.includes('os_proxy=')) {
               try {
                 const url = new URL(decodedText);
                 const param = url.searchParams.get('webhook');
                 if (param) targetWebhook = decodeURIComponent(param);
                 const sheetsParam = url.searchParams.get('sheets');
                 if (sheetsParam) targetSheetsUrl = decodeURIComponent(sheetsParam);
+                const osAppParam = url.searchParams.get('os_app');
+                if (osAppParam) targetOsApp = decodeURIComponent(osAppParam);
+                const osProxyParam = url.searchParams.get('os_proxy');
+                if (osProxyParam) targetOsProxy = decodeURIComponent(osProxyParam);
               } catch (e) {
                 const match = decodedText.match(/webhook=([^&]+)/);
                 if (match && match[1]) targetWebhook = decodeURIComponent(match[1]);
                 const matchSheets = decodedText.match(/sheets=([^&]+)/);
                 if (matchSheets && matchSheets[1]) targetSheetsUrl = decodeURIComponent(matchSheets[1]);
+                const matchOsApp = decodedText.match(/os_app=([^&]+)/);
+                if (matchOsApp && matchOsApp[1]) targetOsApp = decodeURIComponent(matchOsApp[1]);
+                const matchOsProxy = decodedText.match(/os_proxy=([^&]+)/);
+                if (matchOsProxy && matchOsProxy[1]) targetOsProxy = decodeURIComponent(matchOsProxy[1]);
               }
             }
 
-            if (targetWebhook.startsWith('https://chat.googleapis.com/') || targetWebhook.includes('googleapis.com') || targetSheetsUrl) {
+            if (targetWebhook.startsWith('https://chat.googleapis.com/') || targetWebhook.includes('googleapis.com') || targetSheetsUrl || targetOsApp) {
               const updates: any = {
                 includeNameInSimpleMessage: true,
               };
@@ -136,11 +146,18 @@ export const ShareModal: React.FC<ShareModalProps> = ({ isOpen, onClose }) => {
               if (targetSheetsUrl) {
                 updates.googleSheetsUrl = targetSheetsUrl;
               }
+              if (targetOsApp) {
+                updates.oneSignalAppId = targetOsApp;
+                updates.oneSignalEnabled = true;
+              }
+              if (targetOsProxy && targetOsProxy.startsWith('https://')) {
+                updates.oneSignalProxyUrl = targetOsProxy;
+              }
               updateSettings(updates);
 
               setScanSuccess(
-                targetSheetsUrl 
-                  ? 'Pomyślnie wgrano Webhook Google Chat oraz Arkusz Google sektora!'
+                targetSheetsUrl || targetOsApp
+                  ? 'Pomyślnie wgrano konfigurację sektora (Webhook, Arkusz / Push)!'
                   : 'Webhook został pomyślnie wgrany do Twojej aplikacji!'
               );
               stopScanner();

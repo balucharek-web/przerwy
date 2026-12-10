@@ -330,6 +330,240 @@ app.post('/api/sheets/proxy', async (req, res) => {
   }
 });
 
+// =========================================================================
+// OneSignal Web Push API Proxy (secrets stay strictly in server process.env)
+// =========================================================================
+const ONESIGNAL_API_URL = 'https://api.onesignal.com/notifications';
+const ONESIGNAL_ID_REGEX = /^[a-zA-Z0-9_-]{8,128}$/;
+
+function getOneSignalEnv() {
+  const appId = (process.env.ONESIGNAL_APP_ID || '').trim();
+  const restApiKey = (process.env.ONESIGNAL_REST_API_KEY || '').trim();
+  return {
+    appId,
+    restApiKey,
+    configured: Boolean(appId && restApiKey),
+  };
+}
+
+async function callOneSignalCreate(
+  appId: string,
+  restApiKey: string,
+  payload: Record<string, unknown>
+) {
+  const response = await fetch(ONESIGNAL_API_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json; charset=UTF-8',
+      Authorization: `Key ${restApiKey}`,
+    },
+    body: JSON.stringify({
+      app_id: appId,
+      ...payload,
+    }),
+  });
+  const data = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, data };
+}
+
+// Public config check — NEVER exposes ONESIGNAL_REST_API_KEY
+app.get('/api/onesignal/config', (_req, res) => {
+  const { appId, configured } = getOneSignalEnv();
+  return res.json({
+    success: true,
+    configured,
+    appId: configured ? appId : null,
+  });
+});
+
+// Schedule warning and limit push notifications with send_after
+app.post('/api/onesignal/schedule', async (req, res) => {
+  const { appId, restApiKey, configured } = getOneSignalEnv();
+  if (!configured) {
+    return res.status(503).json({
+      success: false,
+      message: 'Brak zmiennych ONESIGNAL_APP_ID i ONESIGNAL_REST_API_KEY na serwerze.',
+    });
+  }
+
+  const {
+    subscriptionId,
+    warningTimeIso,
+    limitTimeIso,
+    warningMinutes = 3,
+    allowanceMinutes = 30,
+    appUrl,
+  } = req.body || {};
+
+  if (typeof subscriptionId !== 'string' || !ONESIGNAL_ID_REGEX.test(subscriptionId)) {
+    return res.status(400).json({ success: false, message: 'Brak prawidłowego subscriptionId.' });
+  }
+
+  const safeWarningMin = Math.max(1, Math.min(60, Number(warningMinutes) || 3));
+  const safeAllowanceMin = Math.max(1, Math.min(240, Number(allowanceMinutes) || 30));
+  const safeAppUrl =
+    typeof appUrl === 'string' && appUrl.startsWith('https://') ? appUrl : undefined;
+
+  const now = Date.now();
+  const maxFuture = now + 24 * 60 * 60 * 1000;
+  const notificationIds: string[] = [];
+  const errors: unknown[] = [];
+
+  const scheduleOne = async (
+    isoTime: unknown,
+    title: string,
+    message: string,
+    topic: string
+  ) => {
+    if (typeof isoTime !== 'string') return;
+    const ts = Date.parse(isoTime);
+    if (Number.isNaN(ts) || ts <= now + 5000 || ts > maxFuture) return;
+
+    const result = await callOneSignalCreate(appId, restApiKey, {
+      include_subscription_ids: [subscriptionId],
+      target_channel: 'push',
+      headings: { pl: title, en: title },
+      contents: { pl: message, en: message },
+      send_after: new Date(ts).toISOString(),
+      priority: 10,
+      ttl: 3600,
+      web_push_topic: topic,
+      ...(safeAppUrl ? { web_url: safeAppUrl } : {}),
+    });
+
+    if (result.ok && result.data && typeof result.data.id === 'string') {
+      notificationIds.push(result.data.id);
+    } else {
+      errors.push(result.data?.errors || `HTTP ${result.status}`);
+    }
+  };
+
+  try {
+    await scheduleOne(
+      warningTimeIso,
+      '⚠️ Zbliża się koniec przerwy!',
+      `Zostały tylko ${safeWarningMin} min z limitu (${safeAllowanceMin} min). Czas wracać!`,
+      'przerwapro-warning'
+    );
+
+    await scheduleOne(
+      limitTimeIso,
+      '⏰ Koniec przerwy! Limit wykorzystany!',
+      `Twój limit ${safeAllowanceMin} min właśnie się skończył. Wracaj na stanowisko!`,
+      'przerwapro-limit'
+    );
+
+    return res.json({
+      success: notificationIds.length > 0,
+      notificationIds,
+      errors: errors.length ? errors : undefined,
+    });
+  } catch (err: any) {
+    console.error('[OneSignal] Schedule error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Błąd komunikacji z OneSignal podczas planowania alarmu.',
+    });
+  }
+});
+
+// Cancel scheduled push notifications when break ends early
+app.post('/api/onesignal/cancel', async (req, res) => {
+  const { appId, restApiKey, configured } = getOneSignalEnv();
+  if (!configured) {
+    return res.json({ success: false, cancelled: [] });
+  }
+
+  const rawIds = Array.isArray(req.body?.notificationIds) ? req.body.notificationIds.slice(0, 5) : [];
+  const cancelled: string[] = [];
+
+  for (const id of rawIds) {
+    if (typeof id !== 'string' || !ONESIGNAL_ID_REGEX.test(id)) continue;
+    try {
+      const cancelUrl = `${ONESIGNAL_API_URL}/${encodeURIComponent(id)}?app_id=${encodeURIComponent(appId)}`;
+      const response = await fetch(cancelUrl, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Key ${restApiKey}`,
+        },
+      });
+      if (response.ok) {
+        cancelled.push(id);
+      }
+    } catch {
+      // Ignore individual cancel failures (notification may already have fired)
+    }
+  }
+
+  return res.json({ success: true, cancelled });
+});
+
+// Send delayed test push notification so user can minimize the app and verify sound + banner
+app.post('/api/onesignal/test', async (req, res) => {
+  const { appId, restApiKey, configured } = getOneSignalEnv();
+  if (!configured) {
+    return res.status(503).json({
+      success: false,
+      message: 'Brak zmiennych ONESIGNAL_APP_ID i ONESIGNAL_REST_API_KEY na serwerze.',
+    });
+  }
+
+  const { subscriptionId, delaySeconds = 5, appUrl } = req.body || {};
+  if (typeof subscriptionId !== 'string' || !ONESIGNAL_ID_REGEX.test(subscriptionId)) {
+    return res.status(400).json({ success: false, message: 'Brak prawidłowego subscriptionId.' });
+  }
+
+  const clampedDelay = Math.max(0, Math.min(60, Number(delaySeconds) || 0));
+  const safeAppUrl =
+    typeof appUrl === 'string' && appUrl.startsWith('https://') ? appUrl : undefined;
+
+  try {
+    const result = await callOneSignalCreate(appId, restApiKey, {
+      include_subscription_ids: [subscriptionId],
+      target_channel: 'push',
+      headings: {
+        pl: '🔔 Test Push PrzerwaPro działa!',
+        en: '🔔 Test Push PrzerwaPro works!',
+      },
+      contents: {
+        pl:
+          clampedDelay > 0
+            ? `Powiadomienie dotarło z opóźnieniem ${clampedDelay}s — działa nawet przy zminimalizowanej aplikacji!`
+            : 'Prawdziwe powiadomienia Push (OneSignal) są aktywne z dźwiękiem systemowym!',
+        en: 'OneSignal Push notifications are active!',
+      },
+      priority: 10,
+      ttl: 300,
+      ...(clampedDelay > 0
+        ? { send_after: new Date(Date.now() + clampedDelay * 1000).toISOString() }
+        : {}),
+      ...(safeAppUrl ? { web_url: safeAppUrl } : {}),
+    });
+
+    if (result.ok && result.data?.id) {
+      return res.json({
+        success: true,
+        notificationId: result.data.id,
+        message:
+          clampedDelay > 0
+            ? `Zaplanowano testowe powiadomienie za ${clampedDelay} sekund! Teraz zminimalizuj aplikację i poczekaj na dźwięk.`
+            : 'Wysłano testowe powiadomienie Push!',
+      });
+    }
+
+    return res.status(502).json({
+      success: false,
+      message: `Błąd OneSignal (${result.status}): ${JSON.stringify(result.data?.errors || result.data)}`,
+    });
+  } catch (err: any) {
+    console.error('[OneSignal] Test error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Błąd wysyłania testu Push przez OneSignal.',
+    });
+  }
+});
+
 // Health endpoint
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', time: new Date().toISOString() });

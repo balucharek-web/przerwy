@@ -49,6 +49,15 @@ import {
   fetchBreaksFromGoogleSheets,
   testGoogleSheetsConnection,
 } from '../utils/googleSheetsSync';
+import {
+  OneSignalStatus,
+  getOneSignalStatus,
+  subscribeOneSignalDevice,
+  scheduleOneSignalBreakAlarms,
+  cancelOneSignalBreakAlarms,
+  sendOneSignalTestPush,
+  normalizeOneSignalProxyUrl,
+} from '../utils/oneSignalService';
 
 interface BreakContextType {
   settings: UserSettings;
@@ -94,6 +103,11 @@ interface BreakContextType {
   sheetsSyncStatus: { status: 'idle' | 'syncing' | 'success' | 'error'; message: string };
   syncFromGoogleSheets: (manual?: boolean) => Promise<boolean>;
   testGoogleSheets: (customUrl?: string) => Promise<{ success: boolean; message: string; spreadsheetTitle?: string; correctedUrl?: string }>;
+  oneSignalStatus: OneSignalStatus;
+  isOneSignalBusy: boolean;
+  refreshOneSignalStatus: (customAppId?: string, customProxyUrl?: string) => Promise<OneSignalStatus>;
+  enableOneSignalPush: (customAppId?: string, customProxyUrl?: string) => Promise<{ success: boolean; message: string }>;
+  sendTestOneSignalPush: (delaySeconds?: number, customAppId?: string, customProxyUrl?: string) => Promise<{ success: boolean; message: string }>;
 }
 
 import { updateAppBadge, clearAppBadge } from '../utils/badgeService';
@@ -124,6 +138,9 @@ const DEFAULT_SETTINGS: UserSettings = {
   pocketLockEnabled: false,
   appBadgeEnabled: true,
   googleSheetsUrl: '',
+  oneSignalEnabled: true,
+  oneSignalAppId: '',
+  oneSignalProxyUrl: '',
 };
 
 const BreakContext = createContext<BreakContextType | undefined>(undefined);
@@ -212,6 +229,19 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     message: string;
   }>({ status: 'idle', message: '' });
 
+  // OneSignal Web Push state
+  const [oneSignalStatus, setOneSignalStatus] = useState<OneSignalStatus>({
+    sdkLoaded: false,
+    initialized: false,
+    appId: null,
+    backendConfigured: false,
+    backendMode: 'none',
+    permission: typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported',
+    optedIn: false,
+    subscriptionId: null,
+  });
+  const [isOneSignalBusy, setIsOneSignalBusy] = useState(false);
+
   // Undo state for accidental Start / Stop clicks
   const [undoState, setUndoState] = useState<{
     type: 'start' | 'stop';
@@ -269,11 +299,13 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       clearSystemNotificationBar();
       stopBackgroundKeepAlive();
       cancelServiceWorkerAlarms();
+      cancelOneSignalBreakAlarms(settings.oneSignalProxyUrl || settings.googleSheetsUrl);
     } else if (resolution === 'discard') {
       setActiveBreak(null);
       clearSystemNotificationBar();
       stopBackgroundKeepAlive();
       cancelServiceWorkerAlarms();
+      cancelOneSignalBreakAlarms(settings.oneSignalProxyUrl || settings.googleSheetsUrl);
     }
     setPowerOffWarning(null);
   };
@@ -877,6 +909,19 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       allowanceMinutes: settings.dailyAllowanceMinutes,
     });
 
+    // Schedule real cloud Web Push alarms via OneSignal (wakes minimized/killed app with sound)
+    if (settings.oneSignalEnabled !== false) {
+      scheduleOneSignalBreakAlarms({
+        appId: settings.oneSignalAppId,
+        proxyUrl: settings.oneSignalProxyUrl || settings.googleSheetsUrl,
+        warningTimeMs: nowMs + warningDelaySeconds * 1000,
+        limitTimeMs: nowMs + limitDelaySeconds * 1000,
+        warningMinutes: settings.warningMinutesBeforeEnd,
+        allowanceMinutes: settings.dailyAllowanceMinutes,
+        userName: settings.googleChatUserName || 'Pracownik',
+      }).catch(() => {});
+    }
+
     const webhookToUse = (settings.googleChatWebhookUrl && settings.googleChatWebhookUrl.trim()) || TEAM_SHARED_WEBHOOK;
     setLastWebhookStatus({ status: 'sending', message: 'Wysyłanie na Google Chat...' });
     sendGoogleChatWebhook({
@@ -901,6 +946,7 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }, 1200);
 
     cancelServiceWorkerAlarms();
+    cancelOneSignalBreakAlarms(settings.oneSignalProxyUrl || settings.googleSheetsUrl);
 
     const now = new Date();
     const startMs = new Date(activeBreak.startTime).getTime();
@@ -1048,6 +1094,8 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setActiveBreak(null);
       clearSystemNotificationBar();
       stopBackgroundKeepAlive();
+      cancelServiceWorkerAlarms();
+      cancelOneSignalBreakAlarms(settings.oneSignalProxyUrl || settings.googleSheetsUrl);
     } else if (undoState.type === 'stop') {
       const { completedBreak } = undoState.payload || {};
       if (completedBreak) {
@@ -1220,6 +1268,80 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
+  // OneSignal Web Push actions (automatically reuses Google Sheets Apps Script URL when separate proxy is empty)
+  const resolveEffectiveOneSignalProxy = (customProxyUrl?: string): string => {
+    const raw =
+      customProxyUrl !== undefined
+        ? customProxyUrl.trim() || (settings.googleSheetsUrl || '').trim()
+        : (settings.oneSignalProxyUrl || '').trim() || (settings.googleSheetsUrl || '').trim();
+    return normalizeOneSignalProxyUrl(raw);
+  };
+
+  const refreshOneSignalStatus = async (customAppId?: string, customProxyUrl?: string): Promise<OneSignalStatus> => {
+    setIsOneSignalBusy(true);
+    try {
+      const appIdToUse = customAppId !== undefined ? customAppId : settings.oneSignalAppId;
+      const proxyToUse = resolveEffectiveOneSignalProxy(customProxyUrl);
+      const status = await getOneSignalStatus(appIdToUse, proxyToUse);
+      setOneSignalStatus(status);
+      return status;
+    } finally {
+      setIsOneSignalBusy(false);
+    }
+  };
+
+  const enableOneSignalPush = async (
+    customAppId?: string,
+    customProxyUrl?: string
+  ): Promise<{ success: boolean; message: string }> => {
+    setIsOneSignalBusy(true);
+    try {
+      const appIdToUse = (customAppId !== undefined ? customAppId : settings.oneSignalAppId || '').trim();
+      const normalizedSheets = normalizeOneSignalProxyUrl(settings.googleSheetsUrl);
+      const explicitProxy = customProxyUrl !== undefined ? normalizeOneSignalProxyUrl(customProxyUrl) : settings.oneSignalProxyUrl;
+      const effectiveProxy = resolveEffectiveOneSignalProxy(customProxyUrl);
+      const proxyToSave = explicitProxy && explicitProxy === normalizedSheets ? '' : (explicitProxy || '');
+
+      if (customAppId !== undefined || customProxyUrl !== undefined) {
+        updateSettings({
+          oneSignalAppId: appIdToUse,
+          oneSignalProxyUrl: proxyToSave,
+          oneSignalEnabled: true,
+        });
+      }
+
+      const res = await subscribeOneSignalDevice(appIdToUse, effectiveProxy, settings.googleChatUserName);
+      if (res.appId && !appIdToUse) {
+        updateSettings({ oneSignalAppId: res.appId, oneSignalEnabled: true });
+      }
+      const nextStatus = await getOneSignalStatus(res.appId || appIdToUse, effectiveProxy);
+      setOneSignalStatus(nextStatus);
+      return { success: res.success, message: res.message };
+    } finally {
+      setIsOneSignalBusy(false);
+    }
+  };
+
+  const sendTestOneSignalPush = async (
+    delaySeconds = 5,
+    customAppId?: string,
+    customProxyUrl?: string
+  ): Promise<{ success: boolean; message: string }> => {
+    setIsOneSignalBusy(true);
+    try {
+      const appIdToUse = customAppId !== undefined ? customAppId : settings.oneSignalAppId;
+      const proxyToUse = resolveEffectiveOneSignalProxy(customProxyUrl);
+      return await sendOneSignalTestPush({
+        appId: appIdToUse,
+        proxyUrl: proxyToUse,
+        delaySeconds,
+        userName: settings.googleChatUserName,
+      });
+    } finally {
+      setIsOneSignalBusy(false);
+    }
+  };
+
   const testSoundAlarm = (type: 'warning' | 'final', volume?: number) => {
     const vol = volume !== undefined ? volume : (settings.alarmVolume ?? 80);
     if (type === 'warning') {
@@ -1386,6 +1508,31 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       window.history.replaceState({}, '', url.toString());
     }
 
+    // Check if coworker scanned QR code or clicked shared link with ?os_app=... / ?os_proxy=...
+    const osAppParam = url.searchParams.get('os_app');
+    const osProxyParam = url.searchParams.get('os_proxy');
+    if (osAppParam || osProxyParam) {
+      const updates: Partial<UserSettings> = { oneSignalEnabled: true };
+      if (osAppParam) {
+        try {
+          updates.oneSignalAppId = decodeURIComponent(osAppParam).trim();
+        } catch {
+          updates.oneSignalAppId = osAppParam.trim();
+        }
+        url.searchParams.delete('os_app');
+      }
+      if (osProxyParam) {
+        try {
+          updates.oneSignalProxyUrl = normalizeOneSignalProxyUrl(decodeURIComponent(osProxyParam));
+        } catch {
+          updates.oneSignalProxyUrl = normalizeOneSignalProxyUrl(osProxyParam);
+        }
+        url.searchParams.delete('os_proxy');
+      }
+      updateSettings(updates);
+      window.history.replaceState({}, '', url.toString());
+    }
+
     if (action === 'start' && !activeBreak) {
       startBreak();
       url.searchParams.delete('action');
@@ -1396,6 +1543,11 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       window.history.replaceState({}, '', url.toString());
     }
   }, []);
+
+  // Auto-check OneSignal backend & device subscription status
+  useEffect(() => {
+    refreshOneSignalStatus(settings.oneSignalAppId, settings.oneSignalProxyUrl || settings.googleSheetsUrl).catch(() => {});
+  }, [settings.oneSignalAppId, settings.oneSignalProxyUrl, settings.googleSheetsUrl]);
 
   // Auto-restore breaks from Google Sheets if local history is empty and Google Sheets URL is configured
   useEffect(() => {
@@ -1522,6 +1674,11 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         sheetsSyncStatus,
         syncFromGoogleSheets,
         testGoogleSheets,
+        oneSignalStatus,
+        isOneSignalBusy,
+        refreshOneSignalStatus,
+        enableOneSignalPush,
+        sendTestOneSignalPush,
       }}
     >
       {children}
