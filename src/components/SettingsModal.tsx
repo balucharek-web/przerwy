@@ -958,7 +958,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
 
                       <div className="p-2 rounded-lg bg-violet-500/10 border border-violet-500/20 text-[10px] text-violet-200 leading-relaxed space-y-0.5">
                         <strong>4 prawdziwe powiadomienia Push podczas przerwy:</strong>
-                        <div>1. <strong>START:</strong> godzina powrotu (np. <em>Powrót o 13:45</em>) — nie zamarza na pasku!</div>
+                        <div>1. <strong>START:</strong> godzina powrotu (np. <em>Powrót o 13:45</em>) — przychodzi po cichu (bez dzwonka) i znika po STOP!</div>
                         <div>2. <strong>Ostrzeżenie:</strong> 3 min przed końcem limitu</div>
                         <div>3. <strong>Koniec limitu:</strong> 0 min — czas wracać!</div>
                         <div>4. <strong>Przekroczenie +5 min:</strong> przypomnienie, jeśli zapomnisz kliknąć STOP (anulowane automatycznie po STOP)</div>

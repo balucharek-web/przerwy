@@ -26,6 +26,7 @@ import { BreakCalendar } from './components/BreakCalendar';
 import { SettingsModal } from './components/SettingsModal';
 import { WidgetGuideModal } from './components/WidgetGuideModal';
 import { ShareModal } from './components/ShareModal';
+import { WelcomeOnboardingModal } from './components/WelcomeOnboardingModal';
 import { FloatingMiniWidget } from './components/FloatingMiniWidget';
 import { DedicatedWidgetView } from './components/DedicatedWidgetView';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -34,6 +35,7 @@ import { formatTimeOnly } from './utils/dateUtils';
 
 function AppContent() {
   const {
+    settings,
     activeBreak,
     undoState,
     undoLastAction,
@@ -55,11 +57,33 @@ function AppContent() {
   const [isMiniMode, setIsMiniMode] = useState(false);
   const [pushBannerDismissed, setPushBannerDismissed] = useState(false);
   const [pushBannerMsg, setPushBannerMsg] = useState<string | null>(null);
+  const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      return localStorage.getItem('przerwapro_onboarding_done') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [isDedicatedWidget, setIsDedicatedWidget] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const params = new URLSearchParams(window.location.search);
     return params.get('mode') === 'widget' || params.get('widget') === 'true';
   });
+
+  const hasCustomName =
+    Boolean(settings.googleChatUserName?.trim()) &&
+    settings.googleChatUserName.trim().toLowerCase() !== 'pracownik';
+  const showOnboarding = !isDedicatedWidget && !onboardingDismissed && !hasCustomName;
+
+  const handleCompleteOnboarding = () => {
+    setOnboardingDismissed(true);
+    try {
+      localStorage.setItem('przerwapro_onboarding_done', '1');
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   // Check URL parameters for tab navigation
   useEffect(() => {
@@ -245,7 +269,8 @@ function AppContent() {
           </nav>
 
           {/* One-tap Push activation banner for coworkers (shown only until device is subscribed) */}
-          {!pushBannerDismissed &&
+          {!showOnboarding &&
+            !pushBannerDismissed &&
             oneSignalStatus.backendConfigured &&
             !oneSignalStatus.optedIn &&
             oneSignalStatus.permission !== 'unsupported' && (
@@ -321,6 +346,11 @@ function AppContent() {
           <ShareModal
             isOpen={isShareOpen}
             onClose={() => setIsShareOpen(false)}
+          />
+
+          <WelcomeOnboardingModal
+            isOpen={showOnboarding}
+            onComplete={handleCompleteOnboarding}
           />
 
           {/* Floating Undo Toast for accidental Start / Stop */}

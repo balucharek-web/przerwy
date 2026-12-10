@@ -659,9 +659,35 @@ export async function scheduleOneSignalBreakAlarms(params: {
 }
 
 /**
+ * Closes any active silent "Przerwa w toku" start notification from the phone's notification tray.
+ */
+export async function clearOneSignalStartStatusNotification(): Promise<void> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+  try {
+    const registrations = await navigator.serviceWorker.getRegistrations();
+    for (const reg of registrations) {
+      if (typeof reg.getNotifications !== 'function') continue;
+      const notifications = await reg.getNotifications();
+      for (const n of notifications) {
+        const tag = String(n.tag || '');
+        const title = String(n.title || '');
+        if (tag === 'przerwapro-status' || title.includes('Przerwa w toku')) {
+          n.close();
+        }
+      }
+    }
+  } catch {
+    // Ignore cleanup errors on restricted browsers
+  }
+}
+
+/**
  * Cancels currently scheduled OneSignal push alarms (called on Stop or Undo Start).
  */
 export async function cancelOneSignalBreakAlarms(proxyUrl?: string): Promise<void> {
+  // Always dismiss the silent START notification from the phone tray on Stop/Undo
+  void clearOneSignalStartStatusNotification();
+
   const ids = loadScheduledIds();
   if (ids.length === 0) return;
 
