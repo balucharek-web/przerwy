@@ -390,6 +390,11 @@ app.post('/api/onesignal/schedule', async (req, res) => {
     subscriptionId,
     warningTimeIso,
     limitTimeIso,
+    overtimeTimeIso,
+    sendStartPush = false,
+    startTimeLabel = '',
+    returnTimeLabel = '',
+    remainingMinutes,
     warningMinutes = 3,
     allowanceMinutes = 30,
     appUrl,
@@ -401,6 +406,9 @@ app.post('/api/onesignal/schedule', async (req, res) => {
 
   const safeWarningMin = Math.max(1, Math.min(60, Number(warningMinutes) || 3));
   const safeAllowanceMin = Math.max(1, Math.min(240, Number(allowanceMinutes) || 30));
+  const safeRemainingMin = Math.max(0, Math.min(240, Number(remainingMinutes) || safeAllowanceMin));
+  const safeStartTime = typeof startTimeLabel === 'string' ? startTimeLabel.slice(0, 10) : '';
+  const safeReturnTime = typeof returnTimeLabel === 'string' ? returnTimeLabel.slice(0, 10) : '';
   const safeAppUrl =
     typeof appUrl === 'string' && appUrl.startsWith('https://') ? appUrl : undefined;
 
@@ -409,22 +417,27 @@ app.post('/api/onesignal/schedule', async (req, res) => {
   const notificationIds: string[] = [];
   const errors: unknown[] = [];
 
-  const scheduleOne = async (
+  const sendOrSchedule = async (
     isoTime: unknown,
     title: string,
     message: string,
-    topic: string
+    topic: string,
+    immediate = false
   ) => {
-    if (typeof isoTime !== 'string') return;
-    const ts = Date.parse(isoTime);
-    if (Number.isNaN(ts) || ts <= now + 5000 || ts > maxFuture) return;
+    let sendAfter: string | undefined;
+    if (!immediate) {
+      if (typeof isoTime !== 'string') return;
+      const ts = Date.parse(isoTime);
+      if (Number.isNaN(ts) || ts <= now + 5000 || ts > maxFuture) return;
+      sendAfter = new Date(ts).toISOString();
+    }
 
     const result = await callOneSignalCreate(appId, restApiKey, {
       include_subscription_ids: [subscriptionId],
       target_channel: 'push',
       headings: { pl: title, en: title },
       contents: { pl: message, en: message },
-      send_after: new Date(ts).toISOString(),
+      ...(sendAfter ? { send_after: sendAfter } : {}),
       priority: 10,
       ttl: 3600,
       web_push_topic: topic,
@@ -432,29 +445,51 @@ app.post('/api/onesignal/schedule', async (req, res) => {
     });
 
     if (result.ok && result.data && typeof result.data.id === 'string') {
-      notificationIds.push(result.data.id);
+      if (!immediate) {
+        notificationIds.push(result.data.id);
+      }
     } else {
       errors.push(result.data?.errors || `HTTP ${result.status}`);
     }
   };
 
   try {
-    await scheduleOne(
+    if (sendStartPush && safeReturnTime) {
+      await sendOrSchedule(
+        null,
+        `☕ Przerwa w toku • Powrót o ${safeReturnTime}`,
+        `${safeStartTime ? `Start: ${safeStartTime} • ` : ''}Pozostało: ${safeRemainingMin} min. Alarm załączy się ${safeWarningMin} min przed końcem.`,
+        'przerwapro-status',
+        true
+      );
+    }
+
+    await sendOrSchedule(
       warningTimeIso,
-      '⚠️ Zbliża się koniec przerwy!',
-      `Zostały tylko ${safeWarningMin} min z limitu (${safeAllowanceMin} min). Czas wracać!`,
-      'przerwapro-warning'
+      `⚠️ Zostały tylko ${safeWarningMin} min przerwy!`,
+      `${safeReturnTime ? `Powrót o ${safeReturnTime} • ` : ''}Kończy się limit (${safeAllowanceMin} min). Czas wracać!`,
+      'przerwapro-warning',
+      false
     );
 
-    await scheduleOne(
+    await sendOrSchedule(
       limitTimeIso,
       '⏰ Koniec przerwy! Limit wykorzystany!',
-      `Twój limit ${safeAllowanceMin} min właśnie się skończył. Wracaj na stanowisko!`,
-      'przerwapro-limit'
+      `Twój limit ${safeAllowanceMin} min właśnie się skończył${safeReturnTime ? ` (${safeReturnTime})` : ''}. Wracaj na stanowisko!`,
+      'przerwapro-limit',
+      false
+    );
+
+    await sendOrSchedule(
+      overtimeTimeIso,
+      '🚨 Przekroczono czas przerwy o 5 min!',
+      'Przerwa nadal trwa w PrzerwaPro — pamiętaj kliknąć STOP i wrócić na stanowisko!',
+      'przerwapro-overtime',
+      false
     );
 
     return res.json({
-      success: notificationIds.length > 0,
+      success: notificationIds.length > 0 || Boolean(sendStartPush),
       notificationIds,
       errors: errors.length ? errors : undefined,
     });
@@ -474,7 +509,7 @@ app.post('/api/onesignal/cancel', async (req, res) => {
     return res.json({ success: false, cancelled: [] });
   }
 
-  const rawIds = Array.isArray(req.body?.notificationIds) ? req.body.notificationIds.slice(0, 5) : [];
+  const rawIds = Array.isArray(req.body?.notificationIds) ? req.body.notificationIds.slice(0, 10) : [];
   const cancelled: string[] = [];
 
   for (const id of rawIds) {

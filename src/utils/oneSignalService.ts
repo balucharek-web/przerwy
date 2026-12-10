@@ -362,7 +362,7 @@ function getOneSignalWorkerConfig() {
   const trimmedPrefix = basePath.replace(/^\/+/, '');
   return {
     serviceWorkerPath: `${trimmedPrefix}push/onesignal/OneSignalSDKWorker.js`,
-    serviceWorkerParam: { scope: `${basePath}push/onesignal/` },
+    serviceWorkerParam: { scope: `${basePath}push/onesignal/app` },
   };
 }
 
@@ -588,6 +588,11 @@ export async function scheduleOneSignalBreakAlarms(params: {
   proxyUrl?: string;
   warningTimeMs: number;
   limitTimeMs: number;
+  overtimeTimeMs?: number;
+  sendStartPush?: boolean;
+  startTimeLabel?: string;
+  returnTimeLabel?: string;
+  remainingMinutes?: number;
   warningMinutes: number;
   allowanceMinutes: number;
   userName?: string;
@@ -611,8 +616,16 @@ export async function scheduleOneSignalBreakAlarms(params: {
       'schedule',
       {
         subscriptionId: status.subscriptionId,
+        sendStartPush: params.sendStartPush !== false,
+        startTimeLabel: params.startTimeLabel,
+        returnTimeLabel: params.returnTimeLabel,
+        remainingMinutes: params.remainingMinutes,
         warningTimeIso: params.warningTimeMs > now + 10_000 ? new Date(params.warningTimeMs).toISOString() : undefined,
         limitTimeIso: params.limitTimeMs > now + 5_000 ? new Date(params.limitTimeMs).toISOString() : undefined,
+        overtimeTimeIso:
+          params.overtimeTimeMs && params.overtimeTimeMs > now + 10_000
+            ? new Date(params.overtimeTimeMs).toISOString()
+            : undefined,
         warningMinutes: params.warningMinutes,
         allowanceMinutes: params.allowanceMinutes,
         userName: params.userName,
@@ -632,7 +645,7 @@ export async function scheduleOneSignalBreakAlarms(params: {
     }
 
     return {
-      success: false,
+      success: Boolean(ok),
       notificationIds: [],
       message: data?.message || 'Nie udało się zaplanować powiadomień OneSignal.',
     };

@@ -5,18 +5,14 @@ import {
   playWarningAlarm, 
   playLimitReachedAlarm, 
   playToggleFeedback, 
-  sendSystemNotification,
   startBackgroundKeepAlive,
   stopBackgroundKeepAlive
 } from '../utils/audioAlert';
 import { sendGoogleChatWebhook, flushOfflineWebhookQueue } from '../utils/googleChatService';
 import { 
-  updateSystemNotificationBar, 
   clearSystemNotificationBar, 
   getControlChannel, 
-  requestNotificationPermission,
   bindMediaSessionHandlers,
-  scheduleServiceWorkerAlarms,
   cancelServiceWorkerAlarms
 } from '../utils/notificationControl';
 import {
@@ -113,6 +109,8 @@ interface BreakContextType {
 import { updateAppBadge, clearAppBadge } from '../utils/badgeService';
 
 export const TEAM_SHARED_WEBHOOK = 'https://chat.googleapis.com/v1/spaces/AAAA94ZyILs/messages?key=AIzaSyDdI0hCZtE6vySjMm-WEfRq3CPzqKqqsHI&token=aoQFsSDKoYcofsyF4Cd1cynnTkNShzZDilpkNcJ4j2c';
+export const DEFAULT_TEAM_SHEETS_URL = 'https://script.google.com/macros/s/AKfycbwEAOCy47yKJJnN5SZyvm1-0yACRCUxM3ki1Y1vhft7RTC5KRaU3vzD5WyxqYioliI/exec';
+export const DEFAULT_ONESIGNAL_APP_ID = '53e82a33-35fb-4447-80e9-dda998998b09';
 
 const DEFAULT_SETTINGS: UserSettings = {
   dailyAllowanceMinutes: 30,
@@ -122,7 +120,7 @@ const DEFAULT_SETTINGS: UserSettings = {
   googleChatUserName: 'Pracownik',
   soundAlertsEnabled: true,
   alarmVolume: 80,
-  browserNotificationsEnabled: true,
+  browserNotificationsEnabled: false,
   vibrateEnabled: true,
   vibrationIntensity: 'turbo',
   countdownVibrationEnabled: true,
@@ -131,15 +129,15 @@ const DEFAULT_SETTINGS: UserSettings = {
   simpleChatMessages: true,
   startMessageText: 'start',
   stopMessageText: 'stop',
-  notificationBarControlsEnabled: true,
+  notificationBarControlsEnabled: false,
   notificationBarOnlyDuringBreak: true,
   includeNameInSimpleMessage: true,
   keepScreenAwakeDuringBreak: false,
   pocketLockEnabled: false,
   appBadgeEnabled: true,
-  googleSheetsUrl: '',
+  googleSheetsUrl: DEFAULT_TEAM_SHEETS_URL,
   oneSignalEnabled: true,
-  oneSignalAppId: '',
+  oneSignalAppId: DEFAULT_ONESIGNAL_APP_ID,
   oneSignalProxyUrl: '',
 };
 
@@ -151,7 +149,7 @@ const ACTIVE_BREAK_KEY = 'przerwapro_active_break';
 const WEBHOOK_LOGS_KEY = 'przerwapro_webhook_logs';
 
 export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Settings state
+  // Settings state (automatically migrates existing installs to default team Apps Script & OneSignal App ID)
   const [settings, setSettings] = useState<UserSettings>(() => {
     try {
       const saved = localStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -161,6 +159,18 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           parsed.googleChatWebhookUrl = TEAM_SHARED_WEBHOOK;
           parsed.includeNameInSimpleMessage = true;
         }
+        if (!parsed.googleSheetsUrl) {
+          parsed.googleSheetsUrl = DEFAULT_TEAM_SHEETS_URL;
+        }
+        if (!parsed.oneSignalAppId) {
+          parsed.oneSignalAppId = DEFAULT_ONESIGNAL_APP_ID;
+        }
+        if (parsed.oneSignalEnabled === undefined) {
+          parsed.oneSignalEnabled = true;
+        }
+        // Disable legacy fake local notification bar & local browser notification imitations
+        parsed.notificationBarControlsEnabled = false;
+        parsed.browserNotificationsEnabled = false;
         return { ...DEFAULT_SETTINGS, ...parsed };
       }
       return DEFAULT_SETTINGS;
@@ -792,7 +802,7 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [activeBreak, todaySummary.remainingSeconds, settings.appBadgeEnabled]);
 
-  // Sound & Vibration Alarm Monitor: Checks 3 min warning and limit reached
+  // In-app Sound & Vibration Alarm Monitor (all lock-screen/background notifications come strictly from real OneSignal Push)
   useEffect(() => {
     if (!activeBreak) return;
 
@@ -811,16 +821,6 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (settings.vibrateEnabled !== false) {
         triggerWarningVibration();
       }
-
-      if (settings.browserNotificationsEnabled) {
-        sendSystemNotification('⚠️ Zbliża się koniec przerwy!', {
-          body: `Zostały tylko ${settings.warningMinutesBeforeEnd} minuty z limitu (${settings.dailyAllowanceMinutes} min). Czas wracać!`,
-          tag: 'break-warning',
-          renotify: true,
-          vibrate: [400, 150, 400, 150, 600],
-          requireInteraction: true,
-        });
-      }
     }
 
     // 2. Check 0 min limit alarm
@@ -831,16 +831,6 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       if (settings.vibrateEnabled !== false) {
         triggerLimitReachedVibration();
-      }
-
-      if (settings.browserNotificationsEnabled) {
-        sendSystemNotification('⏰ Limit przerwy wykorzystany!', {
-          body: `Twój limit ${settings.dailyAllowanceMinutes} minut na dzisiaj właśnie się skończył. Wracaj do pracy!`,
-          tag: 'break-limit',
-          renotify: true,
-          vibrate: [1000, 300, 1000, 300, 1500],
-          requireInteraction: true,
-        });
       }
     }
   }, [activeBreak, remainingSeconds, settings]);
@@ -873,11 +863,6 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     // Synchronously activate background audio within user click gesture
     startBackgroundKeepAlive();
 
-    // Auto-request notifications if enabled and not yet decided
-    if (settings.browserNotificationsEnabled) {
-      requestNotificationPermission();
-    }
-
     // Activate screen wake lock if enabled
     if (settings.keepScreenAwakeDuringBreak) {
       requestScreenWakeLock();
@@ -895,27 +880,32 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setUndoState(null);
     }, 8000);
 
-    // Schedule background alarms in Service Worker (survives app minimization on Android!)
-    const totalRemainingAtStart = allowanceSeconds - todayCompletedSeconds;
+    // Schedule ALL real cloud Web Push notifications via OneSignal (Start return-time, Warning, Limit, +5 min Overtime)
+    const totalRemainingAtStart = Math.max(0, allowanceSeconds - todayCompletedSeconds);
     const warningThresholdSeconds = settings.warningMinutesBeforeEnd * 60;
     const warningDelaySeconds = Math.max(0, totalRemainingAtStart - warningThresholdSeconds);
     const limitDelaySeconds = Math.max(0, totalRemainingAtStart);
+    const overtimeDelaySeconds = limitDelaySeconds + 5 * 60;
 
     const nowMs = Date.now();
-    scheduleServiceWorkerAlarms({
-      warningTimeMs: nowMs + warningDelaySeconds * 1000,
-      limitTimeMs: nowMs + limitDelaySeconds * 1000,
-      warningMinutes: settings.warningMinutesBeforeEnd,
-      allowanceMinutes: settings.dailyAllowanceMinutes,
-    });
+    const pad2 = (n: number) => String(n).padStart(2, '0');
+    const startDate = new Date(nowMs);
+    const returnDate = new Date(nowMs + limitDelaySeconds * 1000);
+    const startTimeLabel = `${pad2(startDate.getHours())}:${pad2(startDate.getMinutes())}`;
+    const returnTimeLabel = `${pad2(returnDate.getHours())}:${pad2(returnDate.getMinutes())}`;
+    const remainingMinutes = Math.max(1, Math.ceil(totalRemainingAtStart / 60));
 
-    // Schedule real cloud Web Push alarms via OneSignal (wakes minimized/killed app with sound)
     if (settings.oneSignalEnabled !== false) {
       scheduleOneSignalBreakAlarms({
-        appId: settings.oneSignalAppId,
-        proxyUrl: settings.oneSignalProxyUrl || settings.googleSheetsUrl,
+        appId: settings.oneSignalAppId || DEFAULT_ONESIGNAL_APP_ID,
+        proxyUrl: settings.oneSignalProxyUrl || settings.googleSheetsUrl || DEFAULT_TEAM_SHEETS_URL,
+        sendStartPush: true,
+        startTimeLabel,
+        returnTimeLabel,
+        remainingMinutes,
         warningTimeMs: nowMs + warningDelaySeconds * 1000,
         limitTimeMs: nowMs + limitDelaySeconds * 1000,
+        overtimeTimeMs: nowMs + overtimeDelaySeconds * 1000,
         warningMinutes: settings.warningMinutesBeforeEnd,
         allowanceMinutes: settings.dailyAllowanceMinutes,
         userName: settings.googleChatUserName || 'Pracownik',
@@ -1599,34 +1589,11 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   }, [startBreak, stopBreak]);
 
-  // Keep system notification bar controls synchronized
+  // Ensure any leftover legacy fake local notification bar from older app versions is cleared
   useEffect(() => {
-    if (settings.notificationBarControlsEnabled !== false) {
-      if (settings.notificationBarOnlyDuringBreak !== false && !activeBreak) {
-        clearSystemNotificationBar();
-      } else {
-        updateSystemNotificationBar({
-          isBreakActive: !!activeBreak,
-          currentBreakSeconds,
-          remainingSeconds: todaySummary.remainingSeconds,
-          allowanceSeconds: todaySummary.allowanceSeconds,
-          enabled: true,
-          onlyDuringBreak: settings.notificationBarOnlyDuringBreak !== false,
-          titleStyle: settings.notificationBarTitleStyle ?? 'countdown_and_return',
-        });
-      }
-    } else {
-      clearSystemNotificationBar();
-    }
-  }, [
-    activeBreak,
-    currentBreakSeconds,
-    todaySummary.remainingSeconds,
-    todaySummary.allowanceSeconds,
-    settings.notificationBarControlsEnabled,
-    settings.notificationBarOnlyDuringBreak,
-    settings.notificationBarTitleStyle,
-  ]);
+    clearSystemNotificationBar();
+    cancelServiceWorkerAlarms();
+  }, []);
 
   return (
     <BreakContext.Provider

@@ -33,8 +33,6 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useBreaks } from '../context/BreakContext';
-import { sendSystemNotification } from '../utils/audioAlert';
-import { isVibrationSupported } from '../utils/vibrationService';
 import { addBreakToAndroidCalendar } from '../utils/calendarService';
 
 interface SettingsModalProps {
@@ -79,17 +77,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
   const [resetHour, setResetHour] = useState(settings.resetHour);
   const [soundAlerts, setSoundAlerts] = useState(settings.soundAlertsEnabled);
   const [alarmVolume, setAlarmVolume] = useState(settings.alarmVolume ?? 80);
-  const [browserNotifications, setBrowserNotifications] = useState(settings.browserNotificationsEnabled);
   const [simpleChatMessages, setSimpleChatMessages] = useState(settings.simpleChatMessages ?? true);
   const [startMessageText, setStartMessageText] = useState(settings.startMessageText || 'start');
   const [stopMessageText, setStopMessageText] = useState(settings.stopMessageText || 'stop');
   const [includeNameInSimpleMessage, setIncludeNameInSimpleMessage] = useState(settings.includeNameInSimpleMessage !== false);
-  const [notificationBarControls, setNotificationBarControls] = useState(settings.notificationBarControlsEnabled ?? true);
-  const [notificationBarOnlyDuringBreak, setNotificationBarOnlyDuringBreak] = useState(settings.notificationBarOnlyDuringBreak ?? true);
-  const [notificationBarTitleStyle, setNotificationBarTitleStyle] = useState<'return_only' | 'countdown_and_return' | 'countdown_only' | 'minutes_and_return'>(settings.notificationBarTitleStyle ?? 'return_only');
 
   const [vibrateEnabled, setVibrateEnabled] = useState(settings.vibrateEnabled ?? true);
-  const [vibrationIntensity, setVibrationIntensityState] = useState<'turbo' | 'strong' | 'light'>(settings.vibrationIntensity ?? 'turbo');
+  const [vibrationIntensity] = useState<'turbo' | 'strong' | 'light'>(settings.vibrationIntensity ?? 'turbo');
   const [countdownVibrationEnabled, setCountdownVibrationEnabled] = useState(settings.countdownVibrationEnabled ?? true);
   const [vibrateOnlyWhenScreenLocked, setVibrateOnlyWhenScreenLocked] = useState(settings.vibrateOnlyWhenScreenLocked ?? true);
   const [countdownVibrationIntervalMinutes, setCountdownVibrationIntervalMinutes] = useState(settings.countdownVibrationIntervalMinutes ?? 1);
@@ -97,9 +91,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
   const [keepScreenAwake, setKeepScreenAwake] = useState(settings.keepScreenAwakeDuringBreak ?? false);
   const [appBadgeEnabled, setAppBadgeEnabled] = useState(settings.appBadgeEnabled !== false);
   const [autoAddToCalendar, setAutoAddToCalendar] = useState(settings.autoAddToCalendar ?? false);
-  const [testLockCountdown, setTestLockCountdown] = useState<number | null>(null);
-  const [vibrationTestState, setVibrationTestState] = useState<'idle' | 'vibrating' | 'sys-vibrating' | 'unsupported'>('idle');
-  const [showVibrationGuide, setShowVibrationGuide] = useState(false);
   const [isTestingWebhook, setIsTestingWebhook] = useState(false);
   const [testWebhookResult, setTestWebhookResult] = useState<{ status: 'success' | 'error'; message: string } | null>(null);
 
@@ -117,18 +108,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
   const [showOneSignalGuide, setShowOneSignalGuide] = useState(false);
   const [copiedWorker, setCopiedWorker] = useState(false);
   const [oneSignalFeedback, setOneSignalFeedback] = useState<{ success: boolean; message: string } | null>(null);
-
-  const handleTestSystemVibration = async () => {
-    setVibrationTestState('sys-vibrating');
-    await sendSystemNotification('🔔 Test wibracji systemowej', {
-      body: 'Wibracja systemowa Androida (taka sama jak w SMS i WhatsApp)',
-      tag: 'test-sys-vibration',
-      renotify: true,
-      vibrate: [400, 150, 400],
-      requireInteraction: false,
-    });
-    setTimeout(() => setVibrationTestState('idle'), 2500);
-  };
 
   const handleTestGoogleChat = async () => {
     setIsTestingWebhook(true);
@@ -238,7 +217,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
       resetHour: resetHour || '00:00',
       soundAlertsEnabled: soundAlerts,
       alarmVolume: Number(alarmVolume),
-      browserNotificationsEnabled: browserNotifications,
+      browserNotificationsEnabled: false,
       vibrateEnabled,
       vibrationIntensity,
       countdownVibrationEnabled,
@@ -248,9 +227,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
       startMessageText: startMessageText.trim() || 'start',
       stopMessageText: stopMessageText.trim() || 'stop',
       includeNameInSimpleMessage,
-      notificationBarControlsEnabled: notificationBarControls,
-      notificationBarOnlyDuringBreak,
-      notificationBarTitleStyle,
+      notificationBarControlsEnabled: false,
       keepScreenAwakeDuringBreak: keepScreenAwake,
       pocketLockEnabled: false,
       appBadgeEnabled,
@@ -266,18 +243,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
       setSaveSuccess(false);
       onClose();
     }, 600);
-  };
-
-  const handleRequestNotificationPermission = async () => {
-    const granted = await sendSystemNotification('PrzerwaPro: Powiadomienia aktywne', {
-      body: 'Będziesz otrzymywać powiadomienia o alarmach przerw.',
-    });
-    if (granted) {
-      setBrowserNotifications(true);
-      updateSettings({ browserNotificationsEnabled: true });
-    } else {
-      alert('Nie udało się włączyć powiadomień. Sprawdź ustawienia uprawnień strony w przeglądarce.');
-    }
   };
 
   const handleExport = () => {
@@ -919,11 +884,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                     </li>
                     <li>
                       W konfiguracji Web wpisz <strong>Site URL</strong>:{' '}
-                      <code className="text-amber-300">https://balucharek-web.github.io</code>, a w sekcji <em>Advanced / Customize service worker</em> wpisz ścieżkę{' '}
-                      <code>przerwy/push/onesignal/OneSignalSDKWorker.js</code> i scope <code>/przerwy/push/onesignal/</code>.
+                      <code className="text-amber-300">https://balucharek-web.github.io</code>, a w sekcji <em>Advanced / Service workers</em> wpisz Path{' '}
+                      <code>/przerwy/push/onesignal/</code>, Filename <code>OneSignalSDKWorker.js</code> i Scope <code>/przerwy/push/onesignal/app</code>.
                     </li>
                     <li>
-                      W OneSignal wejdź w <strong>Settings → Keys &amp; IDs</strong> — stamtąd skopiujesz <strong>App ID</strong> oraz <strong>REST API Key</strong>.
+                      W OneSignal wejdź w <strong>Settings → API keys &amp; IDs</strong> — stamtąd skopiujesz <strong>App ID</strong> oraz <strong>API Key</strong>.
                     </li>
                     <li>
                       Otwórz swój projekt <strong>Apps Script</strong> (w Arkuszu Google: <em>Rozszerzenia → Apps Script</em>, albo nowy na{' '}
@@ -947,6 +912,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                       Wróć tutaj, kliknij <strong>Sprawdź połączenie</strong> → <strong>Włącz Push na telefonie</strong> → <strong>Test Push za 5s</strong> i od razu zminimalizuj aplikację!
                     </li>
                   </ol>
+
+                  <div className="p-2 rounded-lg bg-violet-500/10 border border-violet-500/20 text-[10px] text-violet-200 leading-relaxed space-y-0.5">
+                    <strong>4 prawdziwe powiadomienia Push podczas przerwy:</strong>
+                    <div>1. <strong>START:</strong> godzina powrotu (np. <em>Powrót o 13:45</em>) — nie zamarza na pasku!</div>
+                    <div>2. <strong>Ostrzeżenie:</strong> 3 min przed końcem limitu</div>
+                    <div>3. <strong>Koniec limitu:</strong> 0 min — czas wracać!</div>
+                    <div>4. <strong>Przekroczenie +5 min:</strong> przypomnienie, jeśli zapomnisz kliknąć STOP (anulowane automatycznie po STOP)</div>
+                  </div>
 
                   <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-200 leading-relaxed">
                     <strong>Głośny dźwięk na Androidzie:</strong> Gdy przyjdzie pierwsze powiadomienie Push, przytrzymaj je palcem → <em>Ustawienia</em> → <em>Dźwięk</em> i wybierz głośny dzwonek/alarm dla PrzerwaPro!
@@ -1110,132 +1083,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                 </div>
               )}
 
-              <label className="flex items-center gap-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={browserNotifications}
-                  onChange={(e) => setBrowserNotifications(e.target.checked)}
-                  className="rounded border-slate-700 text-amber-500 focus:ring-0 w-4 h-4 bg-slate-800"
-                />
-                <span className="text-slate-300 font-medium">Powiadomienia systemowe o alarmach</span>
-              </label>
-
-              <div className="p-3 rounded-xl bg-slate-800/60 border border-slate-700/80 space-y-2.5">
-                <label className="flex items-start gap-2.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={notificationBarControls}
-                    onChange={(e) => {
-                      setNotificationBarControls(e.target.checked);
-                      if (e.target.checked) {
-                        handleRequestNotificationPermission();
-                      }
-                    }}
-                    className="rounded border-slate-700 text-amber-500 focus:ring-0 w-4 h-4 bg-slate-800 mt-0.5"
-                  />
-                  <div>
-                    <span className="text-amber-300 font-bold block text-xs">Pasek powiadomień ze sterowaniem START / STOP (Android)</span>
-                    <span className="text-slate-400 text-[11px] block mt-0.5">
-                      Wyświetla belkę powiadomień w telefonie z przyciskami bezpośrednio na pasku i ekranie blokady.
-                    </span>
-                  </div>
-                </label>
-
-                {notificationBarControls && (
-                  <div className="space-y-2.5 pt-2 border-t border-slate-700/60 pl-6">
-                    <label className="flex items-start gap-2.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={notificationBarOnlyDuringBreak}
-                        onChange={(e) => setNotificationBarOnlyDuringBreak(e.target.checked)}
-                        className="rounded border-slate-700 text-amber-500 focus:ring-0 w-4 h-4 bg-slate-800 mt-0.5"
-                      />
-                      <div>
-                        <span className="text-slate-200 font-semibold block text-xs">
-                          Pokazuj powiadomienie TYLKO podczas trwania przerwy
-                        </span>
-                        <span className="text-slate-400 text-[11px] block mt-0.5">
-                          Powiadomienie pojawia się w momencie kliknięcia Start (z licznikiem czasu na żywo i przyciskiem Stop), a po kliknięciu Stop <strong>znika natychmiast</strong> z paska powiadomień.
-                        </span>
-                      </div>
-                    </label>
-
-                    {/* Notification Bar Title Style Selector */}
-                    <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-700/80 space-y-1.5">
-                      <span className="text-amber-300 font-bold block text-xs flex items-center gap-1.5">
-                        <Clock className="w-3.5 h-3.5" /> Wygląd powiadomienia na pasku:
-                      </span>
-                      <div className="grid grid-cols-1 gap-1.5 pt-1">
-                        {[
-                          { 
-                            id: 'return_only', 
-                            label: '☕ Godzina powrotu (100% odporna na gry w tle) - ZALECANE', 
-                            desc: 'np. ☕ Powrót do pracy: 09:14 (Start: 08:44) • Zawsze pewne, nigdy się nie zatnie!' 
-                          },
-                          { 
-                            id: 'minutes_and_return', 
-                            label: '⏳ Minuty + Godzina powrotu', 
-                            desc: 'np. ⏳ Pozostało ok. 22 min • Powrót: 09:14 • Bez zacinania sekund' 
-                          },
-                          { 
-                            id: 'countdown_and_return', 
-                            label: '⏱️ Pełny zegar sekundowy + Powrót', 
-                            desc: 'np. ⏳ 22:15 • Powrót: 09:14 (Gry 3D wstrzymują sekundy w tle z powodu polityki Androida)' 
-                          },
-                          { 
-                            id: 'countdown_only', 
-                            label: '⏳ Tylko zegar odliczania', 
-                            desc: 'np. ⏳ Pozostało: 22:15' 
-                          },
-                        ].map((opt) => (
-                          <label
-                            key={opt.id}
-                            className={`flex items-start gap-2.5 p-2 rounded-lg cursor-pointer border transition ${
-                              notificationBarTitleStyle === opt.id
-                                ? 'bg-amber-500/15 border-amber-500/60 text-amber-200'
-                                : 'bg-slate-800/60 border-slate-700/60 text-slate-300 hover:bg-slate-800'
-                            }`}
-                          >
-                            <input
-                              type="radio"
-                              name="notificationTitleStyle"
-                              value={opt.id}
-                              checked={notificationBarTitleStyle === opt.id}
-                              onChange={() => {
-                                const val = opt.id as any;
-                                setNotificationBarTitleStyle(val);
-                                updateSettings({ notificationBarTitleStyle: val });
-                              }}
-                              className="text-amber-500 focus:ring-0 mt-0.5"
-                            />
-                            <div>
-                              <span className="text-xs font-bold block">{opt.label}</span>
-                              <span className="text-[10px] text-slate-400 block">{opt.desc}</span>
-                            </div>
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Android Lock Screen tip */}
-                    <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-200 space-y-1">
-                      <div className="font-bold flex items-center gap-1.5 text-amber-300">
-                        <Lock className="w-3.5 h-3.5" />
-                        <span>Dlaczego nie widzisz powiadomienia na ekranie blokady?</span>
-                      </div>
-                      <p className="text-slate-300 leading-relaxed text-[10px]">
-                        W systemie Android domyślnie powiadomienia z przeglądarki Chrome mogą być ukrywane na ekranie blokady ze względów prywatności. Aby je włączyć:
-                      </p>
-                      <ol className="list-decimal pl-4 space-y-0.5 text-[10px] text-slate-300">
-                        <li>Wejdź w <strong>Ustawienia telefonu</strong> &rarr; <strong>Powiadomienia</strong> (lub Aplikacje &rarr; Chrome).</li>
-                        <li>Wybierz <strong>Powiadomienia na ekranie blokady</strong> i zaznacz <strong>„Pokaż całą treść”</strong>.</li>
-                        <li>W uprawnieniach Chrome sprawdź czy kategoria <strong>Powiadomienia witryn</strong> ma włączony „Ekran blokady”.</li>
-                      </ol>
-                    </div>
-                  </div>
-                )}
-              </div>
-
               {/* Vibration Settings subsection */}
               <div className="p-3 rounded-xl bg-slate-800/60 border border-slate-700/80 space-y-3">
                 <div className="flex items-center justify-between">
@@ -1247,39 +1094,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                       className="rounded border-slate-700 text-amber-500 focus:ring-0 w-4 h-4 bg-slate-800"
                     />
                     <span className="text-amber-300 font-bold block text-xs flex items-center gap-1.5">
-                      <Smartphone className="w-4 h-4" /> Wibracje telefonu i alarmów
+                      <Smartphone className="w-4 h-4" /> Wibracje w otwartej aplikacji
                     </span>
                   </label>
                 </div>
-
-                {vibrateEnabled && (
-                  <div className="space-y-3 pt-1">
-                    {/* Clean System Notification Test Button */}
-                    <button
-                      type="button"
-                      onClick={handleTestSystemVibration}
-                      className={`w-full py-3 px-4 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-2 shadow-sm active:scale-95 ${
-                        vibrationTestState === 'sys-vibrating'
-                          ? 'bg-amber-500 text-slate-950 font-black animate-pulse'
-                          : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40'
-                      }`}
-                      title="Przetestuj wibrację powiadomienia Androida"
-                    >
-                      <Bell className="w-4 h-4 text-amber-400" />
-                      <span>{vibrationTestState === 'sys-vibrating' ? '🔔 Wysłano powiadomienie...' : '🔔 Przetestuj wibrację powiadomienia'}</span>
-                    </button>
-
-                    <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 text-[11px] text-slate-300 space-y-1">
-                      <div className="flex items-center gap-1.5 text-emerald-400 font-bold">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                        <span>Czyste wibracje systemowe Androida</span>
-                      </div>
-                      <p className="text-[10px] text-slate-400 leading-relaxed">
-                        Aplikacja korzysta wyłącznie ze standardowych wibracji powiadomień Androida (dokładnie tak jak WhatsApp czy SMS).
-                      </p>
-                    </div>
-                  </div>
-                )}
 
                 {vibrateEnabled && (
                   <div className="space-y-2.5 pt-2 border-t border-slate-700/60 pl-6 text-[11px]">
@@ -1391,7 +1209,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
               </label>
             </div>
 
-            {/* Test buttons for audio & lockscreen */}
+            {/* Test buttons for in-app audio */}
             <div className="space-y-2 pt-1">
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -1400,7 +1218,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-400 border border-slate-700 text-xs transition cursor-pointer"
                 >
                   <Volume2 className="w-3.5 h-3.5" />
-                  <span>Testuj alarm 3 min</span>
+                  <span>Testuj dźwięk 3 min</span>
                 </button>
                 <button
                   type="button"
@@ -1408,52 +1226,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-rose-400 border border-slate-700 text-xs transition cursor-pointer"
                 >
                   <Volume2 className="w-3.5 h-3.5" />
-                  <span>Testuj alarm 0 min</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleRequestNotificationPermission}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-blue-400 border border-slate-700 text-xs transition cursor-pointer"
-                >
-                  <Bell className="w-3.5 h-3.5" />
-                  <span>Włącz powiadomienia</span>
+                  <span>Testuj dźwięk 0 min</span>
                 </button>
               </div>
-
-              {/* Delayed Lock Screen Test Button */}
-              <button
-                type="button"
-                onClick={async () => {
-                  await handleRequestNotificationPermission();
-                  let count = 5;
-                  setTestLockCountdown(count);
-                  const timer = setInterval(() => {
-                    count--;
-                    if (count > 0) {
-                      setTestLockCountdown(count);
-                    } else {
-                      clearInterval(timer);
-                      setTestLockCountdown(null);
-                      sendSystemNotification('🔔 Test alarmu na ekranie blokady!', {
-                        body: 'Dźwięk oraz wibracje działają poprawnie po wygaszeniu ekranu!',
-                        vibrate: [500, 200, 500, 200, 500],
-                        requireInteraction: true,
-                        tag: 'test-lock-alarm',
-                      });
-                      testSoundAlarm('warning', alarmVolume);
-                    }
-                  }, 1000);
-                }}
-                disabled={testLockCountdown !== null}
-                className="w-full py-2.5 px-3 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50"
-              >
-                <Smartphone className="w-4 h-4 text-amber-400 animate-pulse" />
-                <span>
-                  {testLockCountdown !== null
-                    ? `ZABLOKUJ TERAZ EKRAN TELEFONU! Alarm za: ${testLockCountdown}s...`
-                    : '🔔 Przetestuj alarm w tle (za 5 sek) – zablokuj telefon na próbę'}
-                </span>
-              </button>
+              <p className="text-[10px] text-slate-500">
+                Powiadomienia w tle i na ekranie blokady obsługiwane są wyłącznie przez prawdziwe powiadomienia Push (OneSignal) w sekcji powyżej.
+              </p>
             </div>
           </div>
 

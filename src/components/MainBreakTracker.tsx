@@ -26,7 +26,6 @@ import {
 } from 'lucide-react';
 import { useBreaks } from '../context/BreakContext';
 import { formatDuration, formatTimeOnly, formatDurationHuman, formatDateLabel, formatShortTime } from '../utils/dateUtils';
-import { requestNotificationPermission } from '../utils/notificationControl';
 import { initPermanentPocketProtection, subscribePocketState } from '../utils/pocketService';
 import { triggerButtonHaptic } from '../utils/vibrationService';
 
@@ -57,6 +56,9 @@ export const MainBreakTracker: React.FC<MainBreakTrackerProps> = ({
     addBreakToCalendar,
     lastWebhookStatus,
     retryLastWebhook,
+    oneSignalStatus,
+    isOneSignalBusy,
+    enableOneSignalPush,
   } = useBreaks();
 
   const [showManualModal, setShowManualModal] = useState(false);
@@ -380,28 +382,23 @@ export const MainBreakTracker: React.FC<MainBreakTrackerProps> = ({
                 )}
               </div>
 
-              {/* Lock screen & notification status */}
+              {/* Real OneSignal Cloud Push status */}
               <div className="w-full mt-2 pt-2 border-t border-slate-800/80 flex items-center justify-center">
-                {typeof window !== 'undefined' && 'Notification' in window && Notification.permission !== 'granted' ? (
+                {!oneSignalStatus.optedIn ? (
                   <button
                     type="button"
-                    onClick={async () => {
-                      if (typeof window !== 'undefined' && 'Notification' in window) {
-                        await Notification.requestPermission();
-                        // re-render by dispatching dummy state
-                        window.dispatchEvent(new Event('notification-permission-change'));
-                      }
-                    }}
-                    className="w-full py-1.5 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    disabled={isOneSignalBusy}
+                    onClick={() => enableOneSignalPush()}
+                    className="w-full py-2 px-3 rounded-xl bg-violet-500/20 hover:bg-violet-500/30 border border-violet-500/40 text-violet-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
                   >
-                    <Bell className="w-3.5 h-3.5 text-amber-400 animate-bounce" />
-                    <span>Kliknij, aby włączyć dźwięki i wibracje po wygaszeniu ekranu</span>
+                    <Bell className="w-3.5 h-3.5 text-violet-300 animate-bounce" />
+                    <span>{isOneSignalBusy ? 'Włączanie Push...' : 'Włącz prawdziwe powiadomienia Push w tle'}</span>
                   </button>
                 ) : (
                   <div className="flex flex-col items-center gap-1.5">
-                    <div className="text-[11px] text-slate-400 flex items-center gap-1.5">
+                    <div className="text-[11px] text-slate-300 flex items-center gap-1.5">
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Licznik na ekranie blokady aktywny &bull; Dźwięk i wibracja w tle włączone</span>
+                      <span>Prawdziwe powiadomienia Push aktywne &bull; Działają w tle z dźwiękiem</span>
                     </div>
                     <div className="text-[10px] text-emerald-400 flex items-center gap-1 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-full font-medium">
                       <ShieldCheck className="w-3 h-3 text-emerald-400" />

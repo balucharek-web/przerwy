@@ -18,6 +18,7 @@ import {
   ChevronRight,
   Cloud,
   CalendarPlus,
+  Bell,
 } from 'lucide-react';
 import { BreakProvider, useBreaks } from './context/BreakContext';
 import { MainBreakTracker } from './components/MainBreakTracker';
@@ -32,13 +33,28 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { formatTimeOnly } from './utils/dateUtils';
 
 function AppContent() {
-  const { activeBreak, undoState, undoLastAction, dismissUndo, googleUser, isGoogleSyncing, signInGoogle, authError, addBreakToCalendar } = useBreaks();
+  const {
+    activeBreak,
+    undoState,
+    undoLastAction,
+    dismissUndo,
+    googleUser,
+    isGoogleSyncing,
+    signInGoogle,
+    authError,
+    addBreakToCalendar,
+    oneSignalStatus,
+    isOneSignalBusy,
+    enableOneSignalPush,
+  } = useBreaks();
 
   const [activeTab, setActiveTab] = useState<'tracker' | 'calendar'>('tracker');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isWidgetGuideOpen, setIsWidgetGuideOpen] = useState(false);
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [isMiniMode, setIsMiniMode] = useState(false);
+  const [pushBannerDismissed, setPushBannerDismissed] = useState(false);
+  const [pushBannerMsg, setPushBannerMsg] = useState<string | null>(null);
   const [isDedicatedWidget, setIsDedicatedWidget] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const params = new URLSearchParams(window.location.search);
@@ -227,6 +243,54 @@ function AppContent() {
               </button>
             </div>
           </nav>
+
+          {/* One-tap Push activation banner for coworkers (shown only until device is subscribed) */}
+          {!pushBannerDismissed &&
+            oneSignalStatus.backendConfigured &&
+            !oneSignalStatus.optedIn &&
+            oneSignalStatus.permission !== 'unsupported' && (
+              <div className="max-w-4xl mx-auto px-4 pt-3 w-full">
+                <div className="p-3 rounded-2xl bg-gradient-to-r from-violet-950/70 via-slate-900 to-slate-900 border border-violet-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-lg">
+                  <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-xl bg-violet-500/20 text-violet-300 flex items-center justify-center shrink-0">
+                      <Bell className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-white leading-tight">
+                        Włącz prawdziwe powiadomienia Push (alarm w tle)
+                      </p>
+                      <p className="text-[11px] text-slate-300 leading-snug mt-0.5">
+                        {pushBannerMsg || 'Godzina powrotu i alarmy z dźwiękiem nawet przy zminimalizowanej aplikacji.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+                    <button
+                      type="button"
+                      disabled={isOneSignalBusy}
+                      onClick={async () => {
+                        setPushBannerMsg(null);
+                        const res = await enableOneSignalPush();
+                        if (!res.success) {
+                          setPushBannerMsg(res.message);
+                        }
+                      }}
+                      className="px-3.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold transition cursor-pointer disabled:opacity-50 active:scale-95 shadow-sm"
+                    >
+                      {isOneSignalBusy ? 'Włączam...' : 'Włącz Push'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPushBannerDismissed(true)}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                      title="Ukryj"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
           {/* Main Content Area */}
           <main className="flex-1 max-w-4xl w-full mx-auto p-4 sm:p-6 pb-20">

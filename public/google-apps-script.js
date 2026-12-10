@@ -269,6 +269,9 @@ function handleOneSignalSchedule_(data) {
 
   const safeWarningMin = Math.max(1, Math.min(60, Number(data.warningMinutes) || 3));
   const safeAllowanceMin = Math.max(1, Math.min(240, Number(data.allowanceMinutes) || 30));
+  const safeRemainingMin = Math.max(0, Math.min(240, Number(data.remainingMinutes) || safeAllowanceMin));
+  const safeStartTime = typeof data.startTimeLabel === 'string' ? data.startTimeLabel.slice(0, 10) : '';
+  const safeReturnTime = typeof data.returnTimeLabel === 'string' ? data.returnTimeLabel.slice(0, 10) : '';
   const safeAppUrl = (typeof data.appUrl === 'string' && data.appUrl.indexOf('https://') === 0) ? data.appUrl : null;
 
   const now = Date.now();
@@ -276,49 +279,84 @@ function handleOneSignalSchedule_(data) {
   const notificationIds = [];
   const errors = [];
 
-  function scheduleOne(isoTime, title, message, topic) {
-    if (typeof isoTime !== 'string') return;
-    const ts = Date.parse(isoTime);
-    if (isNaN(ts) || ts <= now + 5000 || ts > maxFuture) return;
+  function sendNowOrSchedule(isoTime, title, message, topic, immediate) {
+    let sendAfter = null;
+    if (!immediate) {
+      if (typeof isoTime !== 'string') return;
+      const ts = Date.parse(isoTime);
+      if (isNaN(ts) || ts <= now + 5000 || ts > maxFuture) return;
+      sendAfter = new Date(ts).toISOString();
+    }
 
     const payload = {
       include_subscription_ids: [subscriptionId],
       target_channel: 'push',
       headings: { pl: title, en: title },
       contents: { pl: message, en: message },
-      send_after: new Date(ts).toISOString(),
       priority: 10,
       ttl: 3600,
       web_push_topic: topic
     };
+    if (sendAfter) {
+      payload.send_after = sendAfter;
+    }
     if (safeAppUrl) {
       payload.web_url = safeAppUrl;
     }
 
     const result = callOneSignalCreate_(cfg.appId, cfg.restApiKey, payload);
     if (result.ok && result.data && typeof result.data.id === 'string') {
-      notificationIds.push(result.data.id);
+      if (!immediate) {
+        notificationIds.push(result.data.id);
+      }
     } else {
       errors.push((result.data && result.data.errors) || ('HTTP ' + result.status));
     }
   }
 
-  scheduleOne(
+  // 1. Natychmiastowe powiadomienie Push na START z dokładną godziną powrotu (zastępuje zamarzający pasek)
+  if (data.sendStartPush && safeReturnTime) {
+    sendNowOrSchedule(
+      null,
+      '☕ Przerwa w toku • Powrót o ' + safeReturnTime,
+      (safeStartTime ? ('Start: ' + safeStartTime + ' • ') : '') +
+        'Pozostało: ' + safeRemainingMin + ' min. Alarm załączy się ' + safeWarningMin + ' min przed końcem.',
+      'przerwapro-status',
+      true
+    );
+  }
+
+  // 2. Ostrzeżenie przed końcem przerwy (np. 3 min przed limitem)
+  sendNowOrSchedule(
     data.warningTimeIso,
-    '⚠️ Zbliża się koniec przerwy!',
-    'Zostały tylko ' + safeWarningMin + ' min z limitu (' + safeAllowanceMin + ' min). Czas wracać!',
-    'przerwapro-warning'
+    '⚠️ Zostały tylko ' + safeWarningMin + ' min przerwy!',
+    (safeReturnTime ? ('Powrót o ' + safeReturnTime + ' • ') : '') +
+      'Kończy się limit (' + safeAllowanceMin + ' min). Czas wracać!',
+    'przerwapro-warning',
+    false
   );
 
-  scheduleOne(
+  // 3. Koniec limitu przerwy (0 min)
+  sendNowOrSchedule(
     data.limitTimeIso,
     '⏰ Koniec przerwy! Limit wykorzystany!',
-    'Twój limit ' + safeAllowanceMin + ' min właśnie się skończył. Wracaj na stanowisko!',
-    'przerwapro-limit'
+    'Twój limit ' + safeAllowanceMin + ' min właśnie się skończył' +
+      (safeReturnTime ? (' (' + safeReturnTime + ')') : '') + '. Wracaj na stanowisko!',
+    'przerwapro-limit',
+    false
+  );
+
+  // 4. Przypomnienie po przekroczeniu czasu (+5 min po limicie, jeśli nie kliknięto STOP)
+  sendNowOrSchedule(
+    data.overtimeTimeIso,
+    '🚨 Przekroczono czas przerwy o 5 min!',
+    'Przerwa nadal trwa w PrzerwaPro — pamiętaj kliknąć STOP i wrócić na stanowisko!',
+    'przerwapro-overtime',
+    false
   );
 
   return jsonResponse({
-    success: notificationIds.length > 0,
+    success: notificationIds.length > 0 || Boolean(data.sendStartPush),
     notificationIds: notificationIds,
     errors: errors.length > 0 ? errors : undefined
   });
@@ -330,7 +368,7 @@ function handleOneSignalCancel_(data) {
     return jsonResponse({ success: false, cancelled: [] });
   }
 
-  const rawIds = Array.isArray(data.notificationIds) ? data.notificationIds.slice(0, 5) : [];
+  const rawIds = Array.isArray(data.notificationIds) ? data.notificationIds.slice(0, 10) : [];
   const cancelled = [];
 
   for (let i = 0; i < rawIds.length; i++) {
