@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   X, 
   Settings, 
@@ -18,10 +18,6 @@ import {
   ExternalLink,
   Smartphone,
   Lock,
-  ChevronDown,
-  ChevronUp,
-  Eye,
-  EyeOff,
   ShieldCheck,
   Info,
   Cloud,
@@ -40,13 +36,14 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
+const ADMIN_EMAIL = 'baluch.arek@gmail.com';
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
   const {
     settings,
     updateSettings,
     testWebhook,
     testSoundAlarm,
-    testVibration,
     clearTodayBreaks,
     clearAllHistory,
     exportDataJSON,
@@ -71,6 +68,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
     sendTestOneSignalPush,
   } = useBreaks();
 
+  const isAdmin = (googleUser?.email || '').trim().toLowerCase() === ADMIN_EMAIL;
+
   const [userName, setUserName] = useState(settings.googleChatUserName);
   const [dailyAllowance, setDailyAllowance] = useState(settings.dailyAllowanceMinutes);
   const [warningMinutes, setWarningMinutes] = useState(settings.warningMinutesBeforeEnd);
@@ -94,7 +93,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
   const [isTestingWebhook, setIsTestingWebhook] = useState(false);
   const [testWebhookResult, setTestWebhookResult] = useState<{ status: 'success' | 'error'; message: string } | null>(null);
 
-  // Google Sheets state
+  // Google Sheets state (admin)
   const [googleSheetsUrl, setGoogleSheetsUrl] = useState(settings.googleSheetsUrl || '');
   const [showSheetsGuide, setShowSheetsGuide] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
@@ -108,6 +107,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
   const [showOneSignalGuide, setShowOneSignalGuide] = useState(false);
   const [copiedWorker, setCopiedWorker] = useState(false);
   const [oneSignalFeedback, setOneSignalFeedback] = useState<{ success: boolean; message: string } | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setUserName(settings.googleChatUserName);
+    setDailyAllowance(settings.dailyAllowanceMinutes);
+    setWarningMinutes(settings.warningMinutesBeforeEnd);
+    setResetHour(settings.resetHour);
+    setSoundAlerts(settings.soundAlertsEnabled);
+    setAlarmVolume(settings.alarmVolume ?? 80);
+    setGoogleSheetsUrl(settings.googleSheetsUrl || '');
+    setOneSignalEnabled(settings.oneSignalEnabled !== false);
+    setOneSignalAppId(settings.oneSignalAppId || '');
+    setOneSignalProxyUrl(settings.oneSignalProxyUrl || '');
+  }, [isOpen, settings.googleChatUserName, settings.dailyAllowanceMinutes, settings.warningMinutesBeforeEnd, settings.resetHour, settings.soundAlertsEnabled, settings.alarmVolume, settings.googleSheetsUrl, settings.oneSignalEnabled, settings.oneSignalAppId, settings.oneSignalProxyUrl]);
 
   const handleTestGoogleChat = async () => {
     setIsTestingWebhook(true);
@@ -154,8 +167,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
 
   const handleEnableOneSignal = async () => {
     setOneSignalFeedback(null);
-    const effectiveProxy = oneSignalProxyUrl.trim() || googleSheetsUrl.trim();
-    const res = await enableOneSignalPush(oneSignalAppId.trim(), effectiveProxy);
+    const effectiveAppId = isAdmin ? oneSignalAppId.trim() : (settings.oneSignalAppId || '').trim();
+    const effectiveProxy = isAdmin
+      ? (oneSignalProxyUrl.trim() || googleSheetsUrl.trim())
+      : ((settings.oneSignalProxyUrl || settings.googleSheetsUrl || '').trim());
+    const res = await enableOneSignalPush(effectiveAppId, effectiveProxy);
+    if (res.success && !oneSignalEnabled) {
+      setOneSignalEnabled(true);
+      updateSettings({ oneSignalEnabled: true });
+    }
     setOneSignalFeedback(res);
   };
 
@@ -200,8 +220,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
 
   const handleTestOneSignalDelayed = async () => {
     setOneSignalFeedback(null);
-    const effectiveProxy = oneSignalProxyUrl.trim() || googleSheetsUrl.trim();
-    const res = await sendTestOneSignalPush(5, oneSignalAppId.trim(), effectiveProxy);
+    const effectiveAppId = isAdmin ? oneSignalAppId.trim() : (settings.oneSignalAppId || '').trim();
+    const effectiveProxy = isAdmin
+      ? (oneSignalProxyUrl.trim() || googleSheetsUrl.trim())
+      : ((settings.oneSignalProxyUrl || settings.googleSheetsUrl || '').trim());
+    const res = await sendTestOneSignalPush(5, effectiveAppId, effectiveProxy);
     setOneSignalFeedback(res);
   };
 
@@ -210,33 +233,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
   if (!isOpen) return null;
 
   const handleSaveAll = () => {
-    updateSettings({
-      googleChatUserName: userName.trim() || 'Pracownik',
-      dailyAllowanceMinutes: Number(dailyAllowance) || 30,
-      warningMinutesBeforeEnd: Number(warningMinutes) || 3,
-      resetHour: resetHour || '00:00',
-      soundAlertsEnabled: soundAlerts,
-      alarmVolume: Number(alarmVolume),
-      browserNotificationsEnabled: false,
-      vibrateEnabled,
-      vibrationIntensity,
-      countdownVibrationEnabled,
-      vibrateOnlyWhenScreenLocked,
-      countdownVibrationIntervalMinutes: Number(countdownVibrationIntervalMinutes) || 1,
-      simpleChatMessages,
-      startMessageText: startMessageText.trim() || 'start',
-      stopMessageText: stopMessageText.trim() || 'stop',
-      includeNameInSimpleMessage,
-      notificationBarControlsEnabled: false,
-      keepScreenAwakeDuringBreak: keepScreenAwake,
-      pocketLockEnabled: false,
-      appBadgeEnabled,
-      autoAddToCalendar,
-      googleSheetsUrl: googleSheetsUrl.trim(),
-      oneSignalEnabled,
-      oneSignalAppId: oneSignalAppId.trim(),
-      oneSignalProxyUrl: oneSignalProxyUrl.trim(),
-    });
+    if (!isAdmin) {
+      updateSettings({
+        googleChatUserName: userName.trim() || 'Pracownik',
+        oneSignalEnabled,
+      });
+    } else {
+      updateSettings({
+        googleChatUserName: userName.trim() || 'Pracownik',
+        dailyAllowanceMinutes: Number(dailyAllowance) || 30,
+        warningMinutesBeforeEnd: Number(warningMinutes) || 3,
+        resetHour: resetHour || '00:00',
+        soundAlertsEnabled: soundAlerts,
+        alarmVolume: Number(alarmVolume),
+        browserNotificationsEnabled: false,
+        vibrateEnabled,
+        vibrationIntensity,
+        countdownVibrationEnabled,
+        vibrateOnlyWhenScreenLocked,
+        countdownVibrationIntervalMinutes: Number(countdownVibrationIntervalMinutes) || 1,
+        simpleChatMessages,
+        startMessageText: startMessageText.trim() || 'start',
+        stopMessageText: stopMessageText.trim() || 'stop',
+        includeNameInSimpleMessage,
+        notificationBarControlsEnabled: false,
+        keepScreenAwakeDuringBreak: keepScreenAwake,
+        pocketLockEnabled: false,
+        appBadgeEnabled,
+        autoAddToCalendar,
+        googleSheetsUrl: googleSheetsUrl.trim(),
+        oneSignalEnabled,
+        oneSignalAppId: oneSignalAppId.trim(),
+        oneSignalProxyUrl: oneSignalProxyUrl.trim(),
+      });
+    }
 
     setSaveSuccess(true);
     setTimeout(() => {
@@ -265,10 +295,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
       const content = event.target?.result as string;
       const success = importDataJSON(content);
       if (success) {
-        alert('Dane i ustawienia zostały pomyślnie zaimportowane!');
         onClose();
-      } else {
-        alert('Błąd importu pliku JSON. Niepoprawny format.');
       }
     };
     reader.readAsText(file);
@@ -284,8 +311,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
               <Settings className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-white">Ustawienia PrzerwaPro</h3>
-              <p className="text-xs text-slate-400">Limity, alarm dźwiękowy, reset i Google Chat</p>
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <span>Ustawienia PrzerwaPro</span>
+                {isAdmin && (
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                    Admin
+                  </span>
+                )}
+              </h3>
+              <p className="text-xs text-slate-400">
+                {isAdmin
+                  ? 'Pełne ustawienia administratora, Arkusz Google i Push'
+                  : 'Twoje imię, konto Google i powiadomienia Push'}
+              </p>
             </div>
           </div>
           <button
@@ -297,23 +335,49 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
         </div>
 
         {/* Scrollable Content */}
-        <div className="overflow-y-auto py-4 space-y-6 text-xs flex-1 pr-1">
-          {/* Section: Google Account & Cloud Backup (100% odporność na czyszczenie telefonu) */}
+        <div className="overflow-y-auto py-4 space-y-5 text-xs flex-1 pr-1">
+          {/* Section A: Twoje imię (widoczne dla każdego użytkownika) */}
+          <div className="p-4 rounded-2xl bg-slate-800/50 border border-slate-700/80 space-y-2.5 shadow-lg">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center shrink-0">
+                <User className="w-4 h-4" />
+              </div>
+              <div>
+                <h4 className="text-xs font-bold text-white">Twoje imię</h4>
+                <p className="text-[10px] text-slate-400">
+                  Podpis widoczny przy Twoich przerwach w zespole
+                </p>
+              </div>
+            </div>
+
+            <div className="relative pt-0.5">
+              <User className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+              <input
+                type="text"
+                placeholder="np. Arek"
+                value={userName}
+                onChange={(e) => setUserName(e.target.value)}
+                className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-9 pr-3 py-2.5 text-white text-sm font-medium focus:outline-none focus:border-amber-500 placeholder:text-slate-600"
+              />
+            </div>
+          </div>
+
+          {/* Section B: Konto Google (Logowanie i kopia zapasowa) */}
           <div className="p-4 rounded-2xl bg-gradient-to-br from-blue-950/40 via-slate-900 to-slate-900 border border-blue-500/30 space-y-3 shadow-lg">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-blue-500/20 text-blue-400 flex items-center justify-center font-bold">
+                <div className="w-8 h-8 rounded-xl bg-blue-500/20 text-blue-400 flex items-center justify-center font-bold shrink-0">
                   <Cloud className="w-4 h-4" />
                 </div>
                 <div>
-                  <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
-                    Kopia zapasowa na Dysku Google
+                  <h4 className="text-xs font-bold text-white flex items-center gap-1.5 flex-wrap">
+                    Konto Google
                     <span className="text-[9px] bg-blue-500/20 text-blue-300 px-1.5 py-0.5 rounded-full font-normal border border-blue-500/30">
-                      Prywatna chmura
+                      Kopia w chmurze
                     </span>
                   </h4>
                   <p className="text-[10px] text-slate-400">
-                    Chroni historię i ustawienia przed czyszczeniem pamięci telefonu
+                    Zaloguj się, aby chronić swoją historię przerw na Dysku Google
                   </p>
                 </div>
               </div>
@@ -322,7 +386,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                 <button
                   type="button"
                   onClick={signOutGoogle}
-                  className="text-[10px] text-slate-400 hover:text-rose-400 transition underline cursor-pointer"
+                  className="text-[10px] text-slate-400 hover:text-rose-400 transition underline cursor-pointer shrink-0"
                 >
                   Wyloguj
                 </button>
@@ -351,10 +415,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                 <div className="pt-1.5 border-t border-rose-500/20 text-[10px] text-slate-300 space-y-1.5">
                   {authError.includes('Autoryzowane domeny') ? (
                     <div className="space-y-1.5">
-                      <p className="font-semibold text-amber-300">🔑 Jednorazowa akcja (zajmie 10 sekund):</p>
-                      <p className="text-slate-200">
-                        Firebase ze względów bezpieczeństwa wymaga dodania adresu Twojej strony do listy dozwolonych:
-                      </p>
+                      <p className="font-semibold text-amber-300">Jednorazowa akcja w Firebase:</p>
                       <a
                         href="https://console.firebase.google.com/project/kingsgroomer-1272/authentication/settings"
                         target="_blank"
@@ -365,14 +426,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                         <ExternalLink className="w-3.5 h-3.5" />
                       </a>
                       <p className="text-slate-300 pt-1">
-                        Kliknij <strong>„Dodaj domenę”</strong> i wpisz: <strong className="text-white font-mono bg-slate-950 px-1.5 py-0.5 rounded border border-slate-700">balucharek-web.github.io</strong>
+                        Dodaj domenę: <strong className="text-white font-mono bg-slate-950 px-1.5 py-0.5 rounded border border-slate-700">balucharek-web.github.io</strong>
                       </p>
                     </div>
                   ) : (
                     <div>
-                      <p className="font-semibold text-amber-300">💡 Profil służbowy Androida (ikonka teczki 💼):</p>
+                      <p className="font-semibold text-amber-300">Profil służbowy Androida:</p>
                       <p>
-                        Profil służbowy jest izolowany i chroniony przez politykę firmy. Często blokuje logowanie zewnętrznymi kontami Google (@gmail.com) lub blokuje wyskakujące okna. Aby zalogować się prywatnym kontem, otwórz aplikację w <strong>prywatnym profilu Chrome</strong> w telefonie.
+                        Profil służbowy może blokować logowanie prywatnym kontem Google. Otwórz aplikację w <strong>prywatnym profilu Chrome</strong>.
                       </p>
                     </div>
                   )}
@@ -383,32 +444,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
             {googleUser ? (
               <div className="space-y-2.5 pt-1">
                 <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/70 border border-slate-800">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
                     {googleUser.photoURL ? (
-                      <img src={googleUser.photoURL} alt="" className="w-6 h-6 rounded-full border border-slate-700" />
+                      <img src={googleUser.photoURL} alt="" className="w-7 h-7 rounded-full border border-slate-700 shrink-0" />
                     ) : (
-                      <div className="w-6 h-6 rounded-full bg-blue-600 flex items-center justify-center text-white text-[10px] font-bold">
+                      <div className="w-7 h-7 rounded-full bg-blue-600 flex items-center justify-center text-white text-xs font-bold shrink-0">
                         {googleUser.displayName?.[0] || 'G'}
                       </div>
                     )}
-                    <div>
-                      <div className="text-xs font-bold text-slate-200 leading-tight">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-200 leading-tight truncate">
                         {googleUser.displayName || 'Konto Google'}
                       </div>
-                      <div className="text-[10px] text-slate-400 leading-tight">
+                      <div className="text-[10px] text-slate-400 leading-tight truncate">
                         {googleUser.email}
                       </div>
                     </div>
                   </div>
 
-                  <span className="text-[10px] text-emerald-400 font-semibold flex items-center gap-1">
+                  <span className="text-[10px] text-emerald-400 font-semibold flex items-center gap-1 shrink-0 ml-2">
                     <CheckCircle2 className="w-3.5 h-3.5" /> Połączono
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between pt-1">
                   <span className="text-[10px] text-slate-400">
-                    {lastGoogleSyncTime ? `Ostatnia synchronizacja: ${lastGoogleSyncTime}` : 'Synchronizacja automatyczna aktywna'}
+                    {lastGoogleSyncTime ? `Ostatnia kopia: ${lastGoogleSyncTime}` : 'Synchronizacja automatyczna aktywna'}
                   </span>
                   <button
                     type="button"
@@ -417,23 +478,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                     className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-500/15 hover:bg-blue-500/25 text-blue-300 border border-blue-500/30 text-[10px] font-semibold transition cursor-pointer disabled:opacity-50"
                   >
                     <RotateCcw className={`w-3 h-3 ${isGoogleSyncing ? 'animate-spin' : ''}`} />
-                    <span>{isGoogleSyncing ? 'Zapisuję...' : 'Zsynchronizuj teraz'}</span>
+                    <span>{isGoogleSyncing ? 'Zapisuję...' : 'Synchronizuj'}</span>
                   </button>
                 </div>
               </div>
             ) : (
-              <div className="space-y-3 pt-1">
-                <p className="text-[11px] text-slate-300 leading-relaxed">
-                  Zaloguj się swoim kontem Google, aby automatycznie tworzyć bezpieczną kopię w prywatnym, ukrytym folderze Twojego Dysku Google. Nawet jeśli wyczyścisz całą pamięć przeglądarki Chrome, Twoje dane powrócą!
-                </p>
-
+              <div className="space-y-2.5 pt-1">
                 <button
                   type="button"
                   onClick={async () => {
-                    const success = await signInGoogle();
-                    if (success) {
-                      alert('Pomyślnie połączono z kontem Google i zsynchronizowano dane!');
-                    }
+                    await signInGoogle();
                   }}
                   disabled={isGoogleSyncing}
                   className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-xs flex items-center justify-center gap-2.5 shadow-md transition cursor-pointer active:scale-95 disabled:opacity-50"
@@ -444,271 +498,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                     <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
                     <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
                   </svg>
-                  <span>{isGoogleSyncing ? 'Logowanie...' : 'Zaloguj przez Google i chroń dane'}</span>
+                  <span>{isGoogleSyncing ? 'Logowanie...' : 'Zaloguj przez Google'}</span>
                 </button>
               </div>
             )}
           </div>
 
-          {/* Section: Android Calendar Integration (100% zgodne ze służbowym Leroy Merlin) */}
-          <div className="p-4 rounded-2xl bg-gradient-to-br from-indigo-950/40 via-slate-900 to-slate-900 border border-indigo-500/30 space-y-3 shadow-lg">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-indigo-500/20 text-indigo-400 flex items-center justify-center font-bold">
-                  <CalendarPlus className="w-4 h-4" />
-                </div>
-                <div>
-                  <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
-                    Kalendarz telefonu (Android Calendar)
-                    <span className="text-[9px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded-full font-normal border border-emerald-500/30">
-                      Zgodne z Leroy Merlin
-                    </span>
-                  </h4>
-                  <p className="text-[10px] text-slate-400">
-                    Zapisuje przerwy bezpośrednio w Twoim kalendarzu w telefonie
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-2.5 pt-1">
-              <label className="flex items-start gap-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={autoAddToCalendar}
-                  onChange={(e) => {
-                    setAutoAddToCalendar(e.target.checked);
-                    updateSettings({ autoAddToCalendar: e.target.checked });
-                  }}
-                  className="rounded border-slate-700 text-indigo-500 focus:ring-0 w-4 h-4 bg-slate-800 mt-0.5"
-                />
-                <div>
-                  <span className="text-slate-200 font-bold block text-xs">
-                    Automatycznie otwieraj Kalendarz po kliknięciu STOP
-                  </span>
-                  <span className="text-slate-400 text-[10px] block mt-0.5 leading-relaxed">
-                    Po zakończeniu przerwy telefon od razu otworzy systemowe okno Kalendarza z przygotowanymi godzinami i czasem trwania. Wystarczy kliknąć <em>Zapisz</em>.
-                  </span>
-                </div>
-              </label>
-
-              <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 text-[10px] text-slate-300 space-y-1">
-                <p className="text-emerald-400 font-semibold flex items-center gap-1">
-                  <CheckCircle2 className="w-3.5 h-3.5" /> 100% odporne na czyszczenie i w 100% zgodne z RODO:
-                </p>
-                <p className="text-slate-400 leading-relaxed">
-                  Zdarzenia trafiają do Twojej wbudowanej aplikacji Kalendarza w telefonie. Nawet jeśli wyczyścisz całą pamięć podręczną Chrome, Twoja historia przerw pozostaje nienaruszona w Kalendarzu. Działa bez żadnego zewnętrznego logowania i nie wymaga zgody IT!
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  const now = new Date();
-                  const fakeStart = new Date(now.getTime() - 15 * 60 * 1000).toISOString();
-                  addBreakToAndroidCalendar({
-                    id: 'test-cal-' + Date.now(),
-                    startTime: fakeStart,
-                    endTime: now.toISOString(),
-                    durationSeconds: 900,
-                    dayKey: now.toISOString().slice(0, 10),
-                    note: 'Przerwa testowa w PrzerwaPro'
-                  }, userName);
-                }}
-                className="w-full py-2 px-3 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer"
-              >
-                <CalendarPlus className="w-3.5 h-3.5" />
-                <span>📅 Przetestuj dodanie zdarzenia do Kalendarza teraz</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Section: Google Sheets Integration (Wspólny Arkusz Sektora - Zapis i Pobieranie) */}
-          <div className="p-4 rounded-2xl bg-gradient-to-br from-emerald-950/40 via-slate-900 to-slate-900 border border-emerald-500/30 space-y-3 shadow-lg">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold">
-                  <FileSpreadsheet className="w-4 h-4" />
-                </div>
-                <div>
-                  <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
-                    Arkusz Google (Wspólna baza przerw sektora)
-                    <span className="text-[9px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded-full font-normal border border-emerald-500/30">
-                      Zapis + Pobieranie
-                    </span>
-                  </h4>
-                  <p className="text-[10px] text-slate-400">
-                    Zakładki z miesiącami, osobne kolumny dla każdego pracownika i auto-synchronizacja
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-2.5 pt-1">
-              <div>
-                <label className="block text-slate-300 font-medium mb-1 text-xs">
-                  Adres aplikacji internetowej Google Apps Script (Web App URL)
-                </label>
-                <div className="relative">
-                  <FileSpreadsheet className="w-4 h-4 text-emerald-400 absolute left-3 top-2.5" />
-                  <input
-                    type="url"
-                    placeholder="https://script.google.com/macros/s/.../exec"
-                    value={googleSheetsUrl}
-                    onChange={(e) => setGoogleSheetsUrl(e.target.value)}
-                    className="w-full bg-slate-800 border border-slate-700 rounded-xl pl-9 pr-3 py-2 text-white text-xs font-mono focus:outline-none focus:border-emerald-500 placeholder:text-slate-600"
-                  />
-                </div>
-                <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
-                  Adres skryptu z Twojego prywatnego Arkusza Google. Niewykorzystywane przez inne sektory – każdy sektor ma swój własny arkusz.
-                </p>
-              </div>
-
-              {/* Akcje: Testuj, Pobierz z Arkusza, Instrukcja */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={handleTestGoogleSheets}
-                  disabled={isTestingSheets || !googleSheetsUrl.trim()}
-                  className="py-2 px-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 active:scale-95"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${isTestingSheets ? 'animate-spin' : ''}`} />
-                  <span>{isTestingSheets ? 'Testuję...' : 'Przetestuj Arkusz'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleSyncFromSheets}
-                  disabled={isSheetsSyncing || !googleSheetsUrl.trim()}
-                  className="py-2 px-2.5 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 active:scale-95"
-                  title="Pobierz historię przerw z Arkusza do tej aplikacji"
-                >
-                  <Download className={`w-3.5 h-3.5 text-blue-400 ${isSheetsSyncing ? 'animate-bounce' : ''}`} />
-                  <span>{isSheetsSyncing ? 'Pobieram...' : 'Pobierz historię'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowSheetsGuide(!showSheetsGuide)}
-                  className="py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95"
-                >
-                  <Info className="w-3.5 h-3.5 text-amber-400" />
-                  <span>{showSheetsGuide ? 'Ukryj instrukcję' : 'Instrukcja & Kod'}</span>
-                </button>
-              </div>
-
-              {/* Statusy testu i synchronizacji */}
-              {testSheetsResult && (
-                <div className={`p-2.5 rounded-xl border text-xs flex items-start gap-2 animate-in fade-in ${
-                  testSheetsResult.success
-                    ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-200'
-                    : 'bg-rose-500/15 border-rose-500/30 text-rose-200'
-                }`}>
-                  {testSheetsResult.success ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                  )}
-                  <div className="space-y-0.5">
-                    <p className="font-bold">
-                      {testSheetsResult.success ? 'Połączenie z Arkuszem działa!' : 'Błąd połączenia'}
-                    </p>
-                    <p className="text-[11px] opacity-90 leading-relaxed whitespace-pre-line">{testSheetsResult.message}</p>
-                    {testSheetsResult.message?.includes('ADEO') && googleSheetsUrl && (
-                      <div className="pt-2">
-                        <a
-                          href={`${googleSheetsUrl.trim().replace(/\/+$/, '')}${googleSheetsUrl.includes('?') ? '&' : '?'}action=ping`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-[11px] font-bold transition"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          <span>Otwórz skrypt w nowej karcie (autoryzacja sesji ADEO)</span>
-                        </a>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {sheetsSyncStatus.message && !testSheetsResult && (
-                <div className={`p-2.5 rounded-xl border text-xs flex items-start gap-2 animate-in fade-in ${
-                  sheetsSyncStatus.status === 'success'
-                    ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-200'
-                    : sheetsSyncStatus.status === 'error'
-                    ? 'bg-rose-500/15 border-rose-500/30 text-rose-200'
-                    : 'bg-blue-500/15 border-blue-500/30 text-blue-200'
-                }`}>
-                  {sheetsSyncStatus.status === 'success' ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                  ) : sheetsSyncStatus.status === 'error' ? (
-                    <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                  ) : (
-                    <RefreshCw className="w-4 h-4 text-blue-400 animate-spin shrink-0 mt-0.5" />
-                  )}
-                  <div className="space-y-0.5">
-                    <p className="text-[11px] leading-relaxed whitespace-pre-line">{sheetsSyncStatus.message}</p>
-                    {lastSheetsSyncTime && (
-                      <p className="text-[10px] text-slate-400">Ostatnia synchronizacja: {lastSheetsSyncTime}</p>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Rozwijana instrukcja i kod skryptu do wklejenia w Arkuszu Google */}
-              {showSheetsGuide && (
-                <div className="mt-2 p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-3 text-xs text-slate-300 animate-in fade-in">
-                  <h5 className="font-bold text-white flex items-center gap-1.5 text-xs">
-                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                    Jak uruchomić w 2 minuty na swoim prywatnym koncie Google:
-                  </h5>
-                  <ol className="list-decimal pl-4 space-y-1.5 text-[11px] text-slate-300">
-                    <li>Otwórz <a href="https://sheets.new" target="_blank" rel="noopener noreferrer" className="text-emerald-400 underline font-semibold">sheets.new</a> na swoim prywatnym Dysku Google i nazwij plik np. <em>„Przerwy Sektor”</em>.</li>
-                    <li>W menu górnym Arkusza kliknij: <strong>Rozszerzenia → Apps Script</strong>.</li>
-                    <li>Skasuj kod, który tam jest i wklej poniższy skrypt.</li>
-                    <li>Kliknij ikonę dyskietki (Zapisz), a następnie niebieski przycisk <strong>Wdróż → Nowe wdrożenie</strong>.</li>
-                    <li>Wybierz typ <strong>Aplikacja internetowa (Web app)</strong> i ustaw:
-                      <ul className="list-disc pl-4 mt-1 text-slate-400">
-                        <li>Wykonaj jako: <strong>Ja</strong></li>
-                        <li>Kto ma dostęp: <strong className="text-emerald-300">Każdy (Anyone)</strong> <span className="text-[10px]">(dzięki temu koledzy z sektora nie muszą się logować!)</span></li>
-                      </ul>
-                    </li>
-                    <li>Kliknij <strong>Wdróż</strong>, zaakceptuj uprawnienia i skopiuj <strong>Adres URL aplikacji internetowej</strong> (z końcówką <code>/exec</code>).</li>
-                    <li>Wklej ten link w polu powyżej. Gotowe!</li>
-                  </ol>
-
-                  <div className="pt-1">
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-[11px] font-semibold text-slate-400">Kod skryptu Google Apps Script:</span>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            const res = await fetch('./google-apps-script.js');
-                            const text = await res.text();
-                            await navigator.clipboard.writeText(text);
-                            setCopiedScript(true);
-                            setTimeout(() => setCopiedScript(false), 2500);
-                          } catch {
-                            setCopiedScript(false);
-                          }
-                        }}
-                        className="py-1 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px] flex items-center gap-1 transition cursor-pointer shadow-sm active:scale-95"
-                      >
-                        {copiedScript ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                        <span>{copiedScript ? '✓ Skopiowano do schowka!' : 'Kopiuj cały kod skryptu'}</span>
-                      </button>
-                    </div>
-                    <p className="text-[10px] text-slate-500">
-                      Plik ze skryptem możesz też pobrać bezpośrednio: <a href="./google-apps-script.js" download="google-apps-script.js" className="text-emerald-400 underline">pobierz google-apps-script.js</a>
-                    </p>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Section: OneSignal Real Background Web Push (Działa przy zminimalizowanej aplikacji!) */}
+          {/* Section C: Powiadomienia Push (Prosta wersja dla użytkowników) */}
           <div className="p-4 rounded-2xl bg-gradient-to-br from-violet-950/40 via-slate-900 to-slate-900 border border-violet-500/30 space-y-3 shadow-lg">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -717,17 +513,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                 </div>
                 <div>
                   <h4 className="text-xs font-bold text-white flex items-center gap-1.5 flex-wrap">
-                    Prawdziwe powiadomienia Push (OneSignal)
+                    Powiadomienia Push
                     <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-semibold border ${
-                      oneSignalStatus.optedIn && oneSignalStatus.backendConfigured
+                      oneSignalStatus.optedIn && oneSignalEnabled
                         ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                        : 'bg-violet-500/20 text-violet-300 border-violet-500/30'
+                        : 'bg-slate-800 text-slate-400 border-slate-700'
                     }`}>
-                      {oneSignalStatus.optedIn && oneSignalStatus.backendConfigured ? 'Aktywne w tle' : 'Bez zamrażania'}
+                      {oneSignalStatus.optedIn && oneSignalEnabled ? 'Włączone' : 'Wyłączone'}
                     </span>
                   </h4>
                   <p className="text-[10px] text-slate-400">
-                    Budzi telefon z dźwiękiem i wibracją o końcu przerwy nawet po zminimalizowaniu lub zamknięciu Chrome
+                    Przypomnienia z dźwiękiem o końcu przerwy nawet na zablokowanym telefonie
                   </p>
                 </div>
               </div>
@@ -736,7 +532,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                 <input
                   type="checkbox"
                   checked={oneSignalEnabled}
-                  onChange={(e) => setOneSignalEnabled(e.target.checked)}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setOneSignalEnabled(checked);
+                    updateSettings({ oneSignalEnabled: checked });
+                  }}
                   className="sr-only peer"
                 />
                 <div className="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-violet-500"></div>
@@ -744,112 +544,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
             </div>
 
             <div className="space-y-2.5">
-              {googleSheetsUrl.trim() && !oneSignalProxyUrl.trim() && (
-                <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-200 flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>
-                    Używa automatycznie Twojego skryptu <strong>Google Apps Script</strong> z sekcji Arkusz Google — nie potrzebujesz żadnego dodatkowego konta ani serwera!
-                  </span>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 gap-2">
-                <div>
-                  <label className="block text-slate-300 font-medium mb-1 text-[11px]">
-                    OneSignal App ID <span className="text-slate-500 font-normal">(opcjonalnie — pobiera się sam ze skryptu Google)</span>
-                  </label>
-                  <input
-                    type="text"
-                    placeholder={oneSignalStatus.appId || 'np. 12345678-abcd-4ef0-9123-456789abcdef'}
-                    value={oneSignalAppId}
-                    onChange={(e) => setOneSignalAppId(e.target.value)}
-                    className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-xs font-mono focus:outline-none focus:border-violet-500 placeholder:text-slate-600"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-slate-300 font-medium mb-1 text-[11px]">
-                    Adres skryptu Google Apps Script{' '}
-                    <span className="text-slate-500 font-normal">
-                      {googleSheetsUrl.trim() ? '(zostaw puste, jeśli używasz skryptu z Arkusza wyżej)' : '(adres /exec z Apps Script)'}
-                    </span>
-                  </label>
-                  <input
-                    type="url"
-                    placeholder={googleSheetsUrl.trim() || 'https://script.google.com/macros/s/.../exec'}
-                    value={oneSignalProxyUrl}
-                    onChange={(e) => setOneSignalProxyUrl(e.target.value)}
-                    className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-xs font-mono focus:outline-none focus:border-violet-500 placeholder:text-slate-600"
-                  />
-                  <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
-                    Tajny klucz REST API z OneSignal zapisujesz wyłącznie w Ustawieniach projektu Google Apps Script — nigdy nie jest widoczny w przeglądarce.
-                  </p>
-                </div>
-              </div>
-
-              {/* Status połączenia i urządzenia */}
-              <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-300 bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2">
-                <span className="flex items-center gap-1">
-                  <span className={`w-2 h-2 rounded-full ${oneSignalStatus.backendConfigured ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                  Połączenie Push:{' '}
-                  <strong>
-                    {oneSignalStatus.backendConfigured
-                      ? oneSignalStatus.backendMode === 'apps_script'
-                        ? 'Google Apps Script OK'
-                        : oneSignalStatus.backendMode === 'proxy'
-                        ? 'Proxy OK'
-                        : 'Serwer OK'
-                      : 'Brak połączenia'}
+              {/* Prosty status urządzenia */}
+              <div className="flex items-center gap-2 text-[11px] text-slate-300 bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2">
+                <span className={`w-2 h-2 rounded-full shrink-0 ${oneSignalStatus.optedIn ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                <span>
+                  Ten telefon:{' '}
+                  <strong className={oneSignalStatus.optedIn ? 'text-emerald-300' : 'text-amber-300'}>
+                    {oneSignalStatus.optedIn ? 'Gotowy do odbioru powiadomień' : 'Wymaga włączenia poniżej'}
                   </strong>
                 </span>
-                <span className="text-slate-600">•</span>
-                <span className="flex items-center gap-1">
-                  <span className={`w-2 h-2 rounded-full ${oneSignalStatus.optedIn ? 'bg-emerald-400' : 'bg-slate-500'}`} />
-                  Ten telefon: <strong>{oneSignalStatus.optedIn ? 'Zarejestrowany' : 'Niezarejestrowany'}</strong>
-                </span>
               </div>
 
-              {/* Akcje: Włącz na telefonie, Test 5s (zminimalizuj), Instrukcja */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {/* Proste przyciski dla każdego użytkownika */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={handleEnableOneSignal}
                   disabled={isOneSignalBusy}
-                  className="py-2 px-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 active:scale-95 shadow-sm"
+                  className="py-2.5 px-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 active:scale-95 shadow-sm"
                 >
                   <Bell className="w-3.5 h-3.5" />
-                  <span>{oneSignalStatus.optedIn ? 'Odśwież telefon' : 'Włącz Push na telefonie'}</span>
+                  <span>{oneSignalStatus.optedIn ? 'Odśwież powiadomienia' : 'Włącz powiadomienia Push'}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleTestOneSignalDelayed}
-                  disabled={isOneSignalBusy || !oneSignalStatus.optedIn || !oneSignalStatus.backendConfigured}
-                  className="py-2 px-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-40 active:scale-95"
-                  title="Wyśle prawdziwe powiadomienie za 5 sekund — kliknij i od razu zminimalizuj aplikację!"
+                  disabled={isOneSignalBusy || !oneSignalStatus.optedIn}
+                  className="py-2.5 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-40 active:scale-95"
+                  title="Wyśle prawdziwe powiadomienie za 5 sekund — kliknij i zminimalizuj aplikację"
                 >
                   <Send className="w-3.5 h-3.5 text-emerald-400" />
                   <span>Test Push za 5s</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowOneSignalGuide(!showOneSignalGuide)}
-                  className="py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95"
-                >
-                  <Info className="w-3.5 h-3.5 text-amber-400" />
-                  <span>{showOneSignalGuide ? 'Ukryj instrukcję' : 'Instrukcja (1 konto)'}</span>
-                </button>
-              </div>
-
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={handleCheckOneSignal}
-                  disabled={isOneSignalBusy}
-                  className="text-[11px] text-violet-300 hover:text-violet-200 underline cursor-pointer disabled:opacity-50"
-                >
-                  {isOneSignalBusy ? 'Sprawdzam połączenie...' : 'Sprawdź połączenie ze skryptem Google'}
                 </button>
               </div>
 
@@ -868,99 +594,480 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                 </div>
               )}
 
-              {showOneSignalGuide && (
-                <div className="mt-2 p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-3 text-xs text-slate-300 animate-in fade-in">
-                  <h5 className="font-bold text-white flex items-center gap-1.5 text-xs">
-                    <Sparkles className="w-3.5 h-3.5 text-violet-400" />
-                    Konfiguracja w 3 minuty (tylko 1 konto OneSignal + Twój Google Apps Script):
-                  </h5>
-                  <ol className="list-decimal pl-4 space-y-1.5 text-[11px] text-slate-300">
-                    <li>
-                      Załóż darmowe konto na{' '}
-                      <a href="https://onesignal.com" target="_blank" rel="noopener noreferrer" className="text-violet-400 underline font-semibold">
-                        onesignal.com
-                      </a>{' '}
-                      (możesz zalogować się przez Google) i utwórz aplikację typu <strong>Web</strong>.
-                    </li>
-                    <li>
-                      W konfiguracji Web wpisz <strong>Site URL</strong>:{' '}
-                      <code className="text-amber-300">https://balucharek-web.github.io</code>, a w sekcji <em>Advanced / Service workers</em> wpisz Path{' '}
-                      <code>/przerwy/push/onesignal/</code>, Filename <code>OneSignalSDKWorker.js</code> i Scope <code>/przerwy/push/onesignal/app</code>.
-                    </li>
-                    <li>
-                      W OneSignal wejdź w <strong>Settings → API keys &amp; IDs</strong> — stamtąd skopiujesz <strong>App ID</strong> oraz <strong>API Key</strong>.
-                    </li>
-                    <li>
-                      Otwórz swój projekt <strong>Apps Script</strong> (w Arkuszu Google: <em>Rozszerzenia → Apps Script</em>, albo nowy na{' '}
-                      <a href="https://script.new" target="_blank" rel="noopener noreferrer" className="text-emerald-400 underline font-semibold">
-                        script.new
-                      </a>
-                      ):
-                      <ul className="list-disc pl-4 mt-1 space-y-1 text-slate-400">
-                        <li>Wklej najnowszy kod skryptu (przycisk poniżej) i zapisz dyskietką.</li>
-                        <li>
-                          Kliknij ikonę koła zębatego <strong>Ustawienia projektu</strong> (lewe menu) → zjedź na dół do <strong>Właściwości skryptu</strong> → dodaj dwie pozycje:
-                          <br />
-                          <code className="text-violet-300">ONESIGNAL_APP_ID</code> oraz <code className="text-violet-300">ONESIGNAL_REST_API_KEY</code> i kliknij <strong>Zapisz</strong>.
-                        </li>
-                        <li>
-                          Kliknij <strong>Wdróż → Zarządzaj wdrożeniami → Ołówek → Wersja: Nowa wersja → Wdróż</strong> (albo <em>Nowe wdrożenie</em> z dostępem: <strong className="text-emerald-300">Każdy / Anyone</strong>) i zaakceptuj uprawnienie Google.
-                        </li>
-                      </ul>
-                    </li>
-                    <li>
-                      Wróć tutaj, kliknij <strong>Sprawdź połączenie</strong> → <strong>Włącz Push na telefonie</strong> → <strong>Test Push za 5s</strong> i od razu zminimalizuj aplikację!
-                    </li>
-                  </ol>
-
-                  <div className="p-2 rounded-lg bg-violet-500/10 border border-violet-500/20 text-[10px] text-violet-200 leading-relaxed space-y-0.5">
-                    <strong>4 prawdziwe powiadomienia Push podczas przerwy:</strong>
-                    <div>1. <strong>START:</strong> godzina powrotu (np. <em>Powrót o 13:45</em>) — nie zamarza na pasku!</div>
-                    <div>2. <strong>Ostrzeżenie:</strong> 3 min przed końcem limitu</div>
-                    <div>3. <strong>Koniec limitu:</strong> 0 min — czas wracać!</div>
-                    <div>4. <strong>Przekroczenie +5 min:</strong> przypomnienie, jeśli zapomnisz kliknąć STOP (anulowane automatycznie po STOP)</div>
-                  </div>
-
-                  <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-200 leading-relaxed">
-                    <strong>Głośny dźwięk na Androidzie:</strong> Gdy przyjdzie pierwsze powiadomienie Push, przytrzymaj je palcem → <em>Ustawienia</em> → <em>Dźwięk</em> i wybierz głośny dzwonek/alarm dla PrzerwaPro!
-                  </div>
-
-                  <div className="pt-1">
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-[11px] font-semibold text-slate-400">Aktualny kod Google Apps Script (Arkusz + Push):</span>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            const res = await fetch('./google-apps-script.js');
-                            const text = await res.text();
-                            await navigator.clipboard.writeText(text);
-                            setCopiedWorker(true);
-                            setTimeout(() => setCopiedWorker(false), 2500);
-                          } catch {
-                            setCopiedWorker(false);
-                          }
-                        }}
-                        className="py-1 px-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-bold text-[10px] flex items-center gap-1 transition cursor-pointer shadow-sm active:scale-95"
-                      >
-                        {copiedWorker ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                        <span>{copiedWorker ? '✓ Skopiowano skrypt!' : 'Kopiuj kod Apps Script'}</span>
-                      </button>
-                    </div>
-                    <p className="text-[10px] text-slate-500">
-                      Lub pobierz plik: <a href="./google-apps-script.js" download="google-apps-script.js" className="text-violet-400 underline">google-apps-script.js</a>
-                    </p>
-                  </div>
-                </div>
+              {oneSignalStatus.optedIn && !isAdmin && (
+                <p className="text-[10px] text-slate-400 leading-relaxed">
+                  Wskazówka: gdy przyjdzie powiadomienie, przytrzymaj je palcem → <em>Ustawienia</em> → <em>Dźwięk</em>, aby ustawić głośny dzwonek.
+                </p>
               )}
             </div>
           </div>
 
-          {/* Section 1: Limits and Reset */}
-          <div className="space-y-3">
-            <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
-              <Clock className="w-4 h-4" /> Limit czasu i reset dobowy
-            </h4>
+          {/* ===================================================================== */}
+          {/* PANEL ADMINISTRATORA — widoczny wyłącznie dla baluch.arek@gmail.com   */}
+          {/* ===================================================================== */}
+          {isAdmin && (
+            <div className="space-y-6 pt-3 border-t border-amber-500/30">
+              <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30">
+                <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
+                <div className="text-[11px]">
+                  <span className="font-bold text-amber-300">Panel administratora</span>
+                  <span className="text-slate-400 ml-1.5">({ADMIN_EMAIL})</span>
+                </div>
+              </div>
+
+              {/* Admin Section 1: Google Sheets Integration */}
+              <div className="p-4 rounded-2xl bg-gradient-to-br from-emerald-950/40 via-slate-900 to-slate-900 border border-emerald-500/30 space-y-3 shadow-lg">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold">
+                      <FileSpreadsheet className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-bold text-white flex items-center gap-1.5 flex-wrap">
+                        Arkusz Google (Wspólna baza przerw sektora)
+                        <span className="text-[9px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded-full font-normal border border-emerald-500/30">
+                          Zapis + Pobieranie
+                        </span>
+                      </h4>
+                      <p className="text-[10px] text-slate-400">
+                        Zakładki z miesiącami, osobne kolumny dla każdego pracownika i auto-synchronizacja
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 pt-1">
+                  <div>
+                    <label className="block text-slate-300 font-medium mb-1 text-xs">
+                      Adres aplikacji internetowej Google Apps Script (Web App URL)
+                    </label>
+                    <div className="relative">
+                      <FileSpreadsheet className="w-4 h-4 text-emerald-400 absolute left-3 top-2.5" />
+                      <input
+                        type="url"
+                        placeholder="https://script.google.com/macros/s/.../exec"
+                        value={googleSheetsUrl}
+                        onChange={(e) => setGoogleSheetsUrl(e.target.value)}
+                        className="w-full bg-slate-800 border border-slate-700 rounded-xl pl-9 pr-3 py-2 text-white text-xs font-mono focus:outline-none focus:border-emerald-500 placeholder:text-slate-600"
+                      />
+                    </div>
+                    <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
+                      Adres skryptu z Twojego prywatnego Arkusza Google. Niewykorzystywane przez inne sektory – każdy sektor ma swój własny arkusz.
+                    </p>
+                  </div>
+
+                  {/* Akcje: Testuj, Pobierz z Arkusza, Instrukcja */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleTestGoogleSheets}
+                      disabled={isTestingSheets || !googleSheetsUrl.trim()}
+                      className="py-2 px-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 active:scale-95"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${isTestingSheets ? 'animate-spin' : ''}`} />
+                      <span>{isTestingSheets ? 'Testuję...' : 'Przetestuj Arkusz'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleSyncFromSheets}
+                      disabled={isSheetsSyncing || !googleSheetsUrl.trim()}
+                      className="py-2 px-2.5 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 active:scale-95"
+                      title="Pobierz historię przerw z Arkusza do tej aplikacji"
+                    >
+                      <Download className={`w-3.5 h-3.5 text-blue-400 ${isSheetsSyncing ? 'animate-bounce' : ''}`} />
+                      <span>{isSheetsSyncing ? 'Pobieram...' : 'Pobierz historię'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowSheetsGuide(!showSheetsGuide)}
+                      className="py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95"
+                    >
+                      <Info className="w-3.5 h-3.5 text-amber-400" />
+                      <span>{showSheetsGuide ? 'Ukryj instrukcję' : 'Instrukcja & Kod'}</span>
+                    </button>
+                  </div>
+
+                  {/* Statusy testu i synchronizacji */}
+                  {testSheetsResult && (
+                    <div className={`p-2.5 rounded-xl border text-xs flex items-start gap-2 animate-in fade-in ${
+                      testSheetsResult.success
+                        ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-200'
+                        : 'bg-rose-500/15 border-rose-500/30 text-rose-200'
+                    }`}>
+                      {testSheetsResult.success ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                      )}
+                      <div className="space-y-0.5">
+                        <p className="font-bold">
+                          {testSheetsResult.success ? 'Połączenie z Arkuszem działa!' : 'Błąd połączenia'}
+                        </p>
+                        <p className="text-[11px] opacity-90 leading-relaxed whitespace-pre-line">{testSheetsResult.message}</p>
+                        {testSheetsResult.message?.includes('ADEO') && googleSheetsUrl && (
+                          <div className="pt-2">
+                            <a
+                              href={`${googleSheetsUrl.trim().replace(/\/+$/, '')}${googleSheetsUrl.includes('?') ? '&' : '?'}action=ping`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-[11px] font-bold transition"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              <span>Otwórz skrypt w nowej karcie (autoryzacja sesji ADEO)</span>
+                            </a>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {sheetsSyncStatus.message && !testSheetsResult && (
+                    <div className={`p-2.5 rounded-xl border text-xs flex items-start gap-2 animate-in fade-in ${
+                      sheetsSyncStatus.status === 'success'
+                        ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-200'
+                        : sheetsSyncStatus.status === 'error'
+                        ? 'bg-rose-500/15 border-rose-500/30 text-rose-200'
+                        : 'bg-blue-500/15 border-blue-500/30 text-blue-200'
+                    }`}>
+                      {sheetsSyncStatus.status === 'success' ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                      ) : sheetsSyncStatus.status === 'error' ? (
+                        <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                      ) : (
+                        <RefreshCw className="w-4 h-4 text-blue-400 animate-spin shrink-0 mt-0.5" />
+                      )}
+                      <div className="space-y-0.5">
+                        <p className="text-[11px] leading-relaxed whitespace-pre-line">{sheetsSyncStatus.message}</p>
+                        {lastSheetsSyncTime && (
+                          <p className="text-[10px] text-slate-400">Ostatnia synchronizacja: {lastSheetsSyncTime}</p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Rozwijana instrukcja i kod skryptu do wklejenia w Arkuszu Google */}
+                  {showSheetsGuide && (
+                    <div className="mt-2 p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-3 text-xs text-slate-300 animate-in fade-in">
+                      <h5 className="font-bold text-white flex items-center gap-1.5 text-xs">
+                        <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                        Jak uruchomić w 2 minuty na swoim prywatnym koncie Google:
+                      </h5>
+                      <ol className="list-decimal pl-4 space-y-1.5 text-[11px] text-slate-300">
+                        <li>Otwórz <a href="https://sheets.new" target="_blank" rel="noopener noreferrer" className="text-emerald-400 underline font-semibold">sheets.new</a> na swoim prywatnym Dysku Google i nazwij plik np. <em>„Przerwy Sektor”</em>.</li>
+                        <li>W menu górnym Arkusza kliknij: <strong>Rozszerzenia → Apps Script</strong>.</li>
+                        <li>Skasuj kod, który tam jest i wklej poniższy skrypt.</li>
+                        <li>Kliknij ikonę dyskietki (Zapisz), a następnie niebieski przycisk <strong>Wdróż → Nowe wdrożenie</strong>.</li>
+                        <li>Wybierz typ <strong>Aplikacja internetowa (Web app)</strong> i ustaw:
+                          <ul className="list-disc pl-4 mt-1 text-slate-400">
+                            <li>Wykonaj jako: <strong>Ja</strong></li>
+                            <li>Kto ma dostęp: <strong className="text-emerald-300">Każdy (Anyone)</strong> <span className="text-[10px]">(dzięki temu koledzy z sektora nie muszą się logować!)</span></li>
+                          </ul>
+                        </li>
+                        <li>Kliknij <strong>Wdróż</strong>, zaakceptuj uprawnienia i skopiuj <strong>Adres URL aplikacji internetowej</strong> (z końcówką <code>/exec</code>).</li>
+                        <li>Wklej ten link w polu powyżej. Gotowe!</li>
+                      </ol>
+
+                      <div className="pt-1">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-[11px] font-semibold text-slate-400">Kod skryptu Google Apps Script:</span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await fetch('./google-apps-script.js');
+                                const text = await res.text();
+                                await navigator.clipboard.writeText(text);
+                                setCopiedScript(true);
+                                setTimeout(() => setCopiedScript(false), 2500);
+                              } catch {
+                                setCopiedScript(false);
+                              }
+                            }}
+                            className="py-1 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px] flex items-center gap-1 transition cursor-pointer shadow-sm active:scale-95"
+                          >
+                            {copiedScript ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                            <span>{copiedScript ? '✓ Skopiowano do schowka!' : 'Kopiuj cały kod skryptu'}</span>
+                          </button>
+                        </div>
+                        <p className="text-[10px] text-slate-500">
+                          Plik ze skryptem możesz też pobrać bezpośrednio: <a href="./google-apps-script.js" download="google-apps-script.js" className="text-emerald-400 underline">pobierz google-apps-script.js</a>
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Admin Section 2: Konfiguracja techniczna OneSignal */}
+              <div className="p-4 rounded-2xl bg-gradient-to-br from-violet-950/30 via-slate-900 to-slate-900 border border-violet-500/30 space-y-3 shadow-lg">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-xl bg-violet-500/20 text-violet-400 flex items-center justify-center font-bold shrink-0">
+                      <Bell className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-bold text-white flex items-center gap-1.5 flex-wrap">
+                        Konfiguracja Push (OneSignal — Admin)
+                        <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-semibold border ${
+                          oneSignalStatus.optedIn && oneSignalStatus.backendConfigured
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                            : 'bg-violet-500/20 text-violet-300 border-violet-500/30'
+                        }`}>
+                          {oneSignalStatus.optedIn && oneSignalStatus.backendConfigured ? 'Aktywne w tle' : 'Konfiguracja'}
+                        </span>
+                      </h4>
+                      <p className="text-[10px] text-slate-400">
+                        Klucze, adres skryptu i diagnostyka połączenia OneSignal
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  {googleSheetsUrl.trim() && !oneSignalProxyUrl.trim() && (
+                    <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-200 flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>
+                        Używa automatycznie Twojego skryptu <strong>Google Apps Script</strong> z sekcji Arkusz Google.
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-2">
+                    <div>
+                      <label className="block text-slate-300 font-medium mb-1 text-[11px]">
+                        OneSignal App ID <span className="text-slate-500 font-normal">(opcjonalnie — pobiera się sam ze skryptu Google)</span>
+                      </label>
+                      <input
+                        type="text"
+                        placeholder={oneSignalStatus.appId || 'np. 12345678-abcd-4ef0-9123-456789abcdef'}
+                        value={oneSignalAppId}
+                        onChange={(e) => setOneSignalAppId(e.target.value)}
+                        className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-xs font-mono focus:outline-none focus:border-violet-500 placeholder:text-slate-600"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-slate-300 font-medium mb-1 text-[11px]">
+                        Adres skryptu Google Apps Script{' '}
+                        <span className="text-slate-500 font-normal">
+                          {googleSheetsUrl.trim() ? '(zostaw puste, jeśli używasz skryptu z Arkusza wyżej)' : '(adres /exec z Apps Script)'}
+                        </span>
+                      </label>
+                      <input
+                        type="url"
+                        placeholder={googleSheetsUrl.trim() || 'https://script.google.com/macros/s/.../exec'}
+                        value={oneSignalProxyUrl}
+                        onChange={(e) => setOneSignalProxyUrl(e.target.value)}
+                        className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-xs font-mono focus:outline-none focus:border-violet-500 placeholder:text-slate-600"
+                      />
+                      <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
+                        Tajny klucz REST API z OneSignal zapisujesz wyłącznie w Ustawieniach projektu Google Apps Script — nigdy nie jest widoczny w przeglądarce.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Diagnostyka połączenia */}
+                  <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-300 bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2">
+                    <span className="flex items-center gap-1">
+                      <span className={`w-2 h-2 rounded-full ${oneSignalStatus.backendConfigured ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                      Połączenie Push:{' '}
+                      <strong>
+                        {oneSignalStatus.backendConfigured
+                          ? oneSignalStatus.backendMode === 'apps_script'
+                            ? 'Google Apps Script OK'
+                            : oneSignalStatus.backendMode === 'proxy'
+                            ? 'Proxy OK'
+                            : 'Serwer OK'
+                          : 'Brak połączenia'}
+                      </strong>
+                    </span>
+                    <span className="text-slate-600">•</span>
+                    <span className="flex items-center gap-1">
+                      <span className={`w-2 h-2 rounded-full ${oneSignalStatus.optedIn ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+                      Ten telefon: <strong>{oneSignalStatus.optedIn ? 'Zarejestrowany' : 'Niezarejestrowany'}</strong>
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowOneSignalGuide(!showOneSignalGuide)}
+                      className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95"
+                    >
+                      <Info className="w-3.5 h-3.5 text-amber-400" />
+                      <span>{showOneSignalGuide ? 'Ukryj instrukcję' : 'Instrukcja (1 konto)'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleCheckOneSignal}
+                      disabled={isOneSignalBusy}
+                      className="text-[11px] text-violet-300 hover:text-violet-200 underline cursor-pointer disabled:opacity-50"
+                    >
+                      {isOneSignalBusy ? 'Sprawdzam połączenie...' : 'Sprawdź połączenie ze skryptem Google'}
+                    </button>
+                  </div>
+
+                  {showOneSignalGuide && (
+                    <div className="mt-2 p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-3 text-xs text-slate-300 animate-in fade-in">
+                      <h5 className="font-bold text-white flex items-center gap-1.5 text-xs">
+                        <Sparkles className="w-3.5 h-3.5 text-violet-400" />
+                        Konfiguracja w 3 minuty (tylko 1 konto OneSignal + Twój Google Apps Script):
+                      </h5>
+                      <ol className="list-decimal pl-4 space-y-1.5 text-[11px] text-slate-300">
+                        <li>
+                          Załóż darmowe konto na{' '}
+                          <a href="https://onesignal.com" target="_blank" rel="noopener noreferrer" className="text-violet-400 underline font-semibold">
+                            onesignal.com
+                          </a>{' '}
+                          (możesz zalogować się przez Google) i utwórz aplikację typu <strong>Web</strong>.
+                        </li>
+                        <li>
+                          W konfiguracji Web wpisz <strong>Site URL</strong>:{' '}
+                          <code className="text-amber-300">https://balucharek-web.github.io</code>, a w sekcji <em>Advanced / Service workers</em> wpisz Path{' '}
+                          <code>/przerwy/push/onesignal/</code>, Filename <code>OneSignalSDKWorker.js</code> i Scope <code>/przerwy/push/onesignal/app</code>.
+                        </li>
+                        <li>
+                          W OneSignal wejdź w <strong>Settings → API keys &amp; IDs</strong> — stamtąd skopiujesz <strong>App ID</strong> oraz <strong>API Key</strong>.
+                        </li>
+                        <li>
+                          Otwórz swój projekt <strong>Apps Script</strong> (w Arkuszu Google: <em>Rozszerzenia → Apps Script</em>, albo nowy na{' '}
+                          <a href="https://script.new" target="_blank" rel="noopener noreferrer" className="text-emerald-400 underline font-semibold">
+                            script.new
+                          </a>
+                          ):
+                          <ul className="list-disc pl-4 mt-1 space-y-1 text-slate-400">
+                            <li>Wklej najnowszy kod skryptu (przycisk poniżej) i zapisz dyskietką.</li>
+                            <li>
+                              Kliknij ikonę koła zębatego <strong>Ustawienia projektu</strong> (lewe menu) → zjedź na dół do <strong>Właściwości skryptu</strong> → dodaj dwie pozycje:
+                              <br />
+                              <code className="text-violet-300">ONESIGNAL_APP_ID</code> oraz <code className="text-violet-300">ONESIGNAL_REST_API_KEY</code> i kliknij <strong>Zapisz</strong>.
+                            </li>
+                            <li>
+                              Kliknij <strong>Wdróż → Zarządzaj wdrożeniami → Ołówek → Wersja: Nowa wersja → Wdróż</strong> (albo <em>Nowe wdrożenie</em> z dostępem: <strong className="text-emerald-300">Każdy / Anyone</strong>) i zaakceptuj uprawnienie Google.
+                            </li>
+                          </ul>
+                        </li>
+                        <li>
+                          Wróć tutaj, kliknij <strong>Sprawdź połączenie</strong> → <strong>Włącz powiadomienia Push</strong> → <strong>Test Push za 5s</strong> i od razu zminimalizuj aplikację!
+                        </li>
+                      </ol>
+
+                      <div className="p-2 rounded-lg bg-violet-500/10 border border-violet-500/20 text-[10px] text-violet-200 leading-relaxed space-y-0.5">
+                        <strong>4 prawdziwe powiadomienia Push podczas przerwy:</strong>
+                        <div>1. <strong>START:</strong> godzina powrotu (np. <em>Powrót o 13:45</em>) — nie zamarza na pasku!</div>
+                        <div>2. <strong>Ostrzeżenie:</strong> 3 min przed końcem limitu</div>
+                        <div>3. <strong>Koniec limitu:</strong> 0 min — czas wracać!</div>
+                        <div>4. <strong>Przekroczenie +5 min:</strong> przypomnienie, jeśli zapomnisz kliknąć STOP (anulowane automatycznie po STOP)</div>
+                      </div>
+
+                      <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-200 leading-relaxed">
+                        <strong>Głośny dźwięk na Androidzie:</strong> Gdy przyjdzie pierwsze powiadomienie Push, przytrzymaj je palcem → <em>Ustawienia</em> → <em>Dźwięk</em> i wybierz głośny dzwonek/alarm dla PrzerwaPro!
+                      </div>
+
+                      <div className="pt-1">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-[11px] font-semibold text-slate-400">Aktualny kod Google Apps Script (Arkusz + Push):</span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await fetch('./google-apps-script.js');
+                                const text = await res.text();
+                                await navigator.clipboard.writeText(text);
+                                setCopiedWorker(true);
+                                setTimeout(() => setCopiedWorker(false), 2500);
+                              } catch {
+                                setCopiedWorker(false);
+                              }
+                            }}
+                            className="py-1 px-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-bold text-[10px] flex items-center gap-1 transition cursor-pointer shadow-sm active:scale-95"
+                          >
+                            {copiedWorker ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                            <span>{copiedWorker ? '✓ Skopiowano skrypt!' : 'Kopiuj kod Apps Script'}</span>
+                          </button>
+                        </div>
+                        <p className="text-[10px] text-slate-500">
+                          Lub pobierz plik: <a href="./google-apps-script.js" download="google-apps-script.js" className="text-violet-400 underline">google-apps-script.js</a>
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Admin Section 3: Android Calendar Integration */}
+              <div className="p-4 rounded-2xl bg-gradient-to-br from-indigo-950/40 via-slate-900 to-slate-900 border border-indigo-500/30 space-y-3 shadow-lg">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-xl bg-indigo-500/20 text-indigo-400 flex items-center justify-center font-bold">
+                      <CalendarPlus className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-bold text-white flex items-center gap-1.5 flex-wrap">
+                        Kalendarz telefonu (Android Calendar)
+                        <span className="text-[9px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded-full font-normal border border-emerald-500/30">
+                          Zgodne z Leroy Merlin
+                        </span>
+                      </h4>
+                      <p className="text-[10px] text-slate-400">
+                        Zapisuje przerwy bezpośrednio w Twoim kalendarzu w telefonie
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 pt-1">
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoAddToCalendar}
+                      onChange={(e) => {
+                        setAutoAddToCalendar(e.target.checked);
+                        updateSettings({ autoAddToCalendar: e.target.checked });
+                      }}
+                      className="rounded border-slate-700 text-indigo-500 focus:ring-0 w-4 h-4 bg-slate-800 mt-0.5"
+                    />
+                    <div>
+                      <span className="text-slate-200 font-bold block text-xs">
+                        Automatycznie otwieraj Kalendarz po kliknięciu STOP
+                      </span>
+                      <span className="text-slate-400 text-[10px] block mt-0.5 leading-relaxed">
+                        Po zakończeniu przerwy telefon od razu otworzy systemowe okno Kalendarza z przygotowanymi godzinami i czasem trwania. Wystarczy kliknąć <em>Zapisz</em>.
+                      </span>
+                    </div>
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const now = new Date();
+                      const fakeStart = new Date(now.getTime() - 15 * 60 * 1000).toISOString();
+                      addBreakToAndroidCalendar({
+                        id: 'test-cal-' + Date.now(),
+                        startTime: fakeStart,
+                        endTime: now.toISOString(),
+                        durationSeconds: 900,
+                        dayKey: now.toISOString().slice(0, 10),
+                        note: 'Przerwa testowa w PrzerwaPro'
+                      }, userName);
+                    }}
+                    className="w-full py-2 px-3 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer"
+                  >
+                    <CalendarPlus className="w-3.5 h-3.5" />
+                    <span>Przetestuj dodanie zdarzenia do Kalendarza</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Section 1: Limits and Reset */}
+              <div className="space-y-3">
+                <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <Clock className="w-4 h-4" /> Limit czasu i reset dobowy
+                </h4>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -1241,24 +1348,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
               <Send className="w-4 h-4" /> Integracja Google Chat
             </h4>
 
-            {/* Pojedyncze pole: Twoje imię (bez webhooka i bez przycisku testuj) */}
-            <div>
-              <label className="block text-slate-300 font-medium mb-1 text-xs">
-                Twoje imię / podpis na czacie
-              </label>
-              <div className="relative">
-                <User className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
-                <input
-                  type="text"
-                  placeholder="np. Arek"
-                  value={userName}
-                  onChange={(e) => setUserName(e.target.value)}
-                  className="w-full bg-slate-800 border border-slate-700 rounded-xl pl-9 pr-3 py-2 text-white text-xs focus:outline-none focus:border-amber-500"
-                />
-              </div>
-            </div>
-
-
             {/* Treść wiadomości na czacie */}
             <div className="bg-slate-800/60 p-3 rounded-xl border border-slate-700/80 space-y-2.5">
               <label className="flex items-center gap-2.5 cursor-pointer">
@@ -1466,6 +1555,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
               </button>
             </div>
           </div>
+            </div>
+          )}
         </div>
 
         {/* Footer */}
