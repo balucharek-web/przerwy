@@ -38,7 +38,10 @@ export interface UserSettings {
   googleSheetsUrl?: string; // Optional Google Apps Script Web App URL for sector Google Sheet sync
   oneSignalEnabled?: boolean; // default true when configured: schedules real background OneSignal Web Push alarms
   oneSignalAppId?: string; // Public OneSignal App ID (UUID)
-  oneSignalProxyUrl?: string; // Optional Cloudflare Worker proxy URL for static GitHub Pages hosting
+  oneSignalProxyUrl?: string; // Optional proxy URL for static GitHub Pages hosting
+  macroDroidEnabled?: boolean; // Optional personal MacroDroid Webhook integration for native Android countdown & custom sounds
+  macroDroidStartUrl?: string; // e.g. https://trigger.macrodroid.com/<uuid>/start
+  macroDroidStopUrl?: string; // Optional explicit stop URL (auto-derives /stop from /start if blank)
 }
 
 export interface WebhookLog {

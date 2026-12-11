@@ -27,10 +27,14 @@ import {
   Check,
   RefreshCw,
   Sparkles,
+  ChevronDown,
+  ChevronUp,
+  Zap,
 } from 'lucide-react';
 import { useBreaks } from '../context/BreakContext';
 import { addBreakToAndroidCalendar } from '../utils/calendarService';
 import { ALARM_SOUND_PRESETS } from '../utils/audioAlert';
+import { resolveMacroDroidStopUrl, testMacroDroidWebhook } from '../utils/macroDroidService';
 import type { AlarmSoundPreset } from '../types';
 
 interface SettingsModalProps {
@@ -111,6 +115,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
   const [copiedWorker, setCopiedWorker] = useState(false);
   const [oneSignalFeedback, setOneSignalFeedback] = useState<{ success: boolean; message: string } | null>(null);
 
+  // MacroDroid Webhook state (personal per-phone timer & custom MP3 alarms)
+  const [macroDroidEnabled, setMacroDroidEnabled] = useState(Boolean(settings.macroDroidEnabled));
+  const [macroDroidStartUrl, setMacroDroidStartUrl] = useState(settings.macroDroidStartUrl || '');
+  const [macroDroidStopUrl, setMacroDroidStopUrl] = useState(settings.macroDroidStopUrl || '');
+  const [showMacroDroidPanel, setShowMacroDroidPanel] = useState(Boolean(settings.macroDroidEnabled));
+  const [showMacroDroidGuide, setShowMacroDroidGuide] = useState(false);
+  const [isTestingMacroDroid, setIsTestingMacroDroid] = useState(false);
+  const [macroDroidFeedback, setMacroDroidFeedback] = useState<{ success: boolean; message: string } | null>(null);
+
   useEffect(() => {
     if (!isOpen) return;
     setUserName(settings.googleChatUserName);
@@ -124,7 +137,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
     setOneSignalEnabled(settings.oneSignalEnabled !== false);
     setOneSignalAppId(settings.oneSignalAppId || '');
     setOneSignalProxyUrl(settings.oneSignalProxyUrl || '');
-  }, [isOpen, settings.googleChatUserName, settings.dailyAllowanceMinutes, settings.warningMinutesBeforeEnd, settings.resetHour, settings.soundAlertsEnabled, settings.alarmVolume, settings.alarmSoundPreset, settings.googleSheetsUrl, settings.oneSignalEnabled, settings.oneSignalAppId, settings.oneSignalProxyUrl]);
+    setMacroDroidEnabled(Boolean(settings.macroDroidEnabled));
+    setMacroDroidStartUrl(settings.macroDroidStartUrl || '');
+    setMacroDroidStopUrl(settings.macroDroidStopUrl || '');
+    setShowMacroDroidPanel(Boolean(settings.macroDroidEnabled));
+  }, [isOpen, settings.googleChatUserName, settings.dailyAllowanceMinutes, settings.warningMinutesBeforeEnd, settings.resetHour, settings.soundAlertsEnabled, settings.alarmVolume, settings.alarmSoundPreset, settings.googleSheetsUrl, settings.oneSignalEnabled, settings.oneSignalAppId, settings.oneSignalProxyUrl, settings.macroDroidEnabled, settings.macroDroidStartUrl, settings.macroDroidStopUrl]);
 
   const handleTestGoogleChat = async () => {
     setIsTestingWebhook(true);
@@ -236,6 +253,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
 
   if (!isOpen) return null;
 
+  const handleTestMacroDroid = async (type: 'start' | 'stop') => {
+    setIsTestingMacroDroid(true);
+    setMacroDroidFeedback(null);
+    try {
+      const res = await testMacroDroidWebhook({
+        type,
+        startUrl: macroDroidStartUrl.trim(),
+        stopUrl: macroDroidStopUrl.trim(),
+        userName: userName.trim() || 'Pracownik',
+      });
+      setMacroDroidFeedback(res);
+    } finally {
+      setIsTestingMacroDroid(false);
+    }
+  };
+
   const handleSaveAll = () => {
     if (!isAdmin) {
       updateSettings({
@@ -244,6 +277,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
         soundAlertsEnabled: soundAlerts,
         alarmVolume: Number(alarmVolume),
         alarmSoundPreset,
+        macroDroidEnabled,
+        macroDroidStartUrl: macroDroidStartUrl.trim(),
+        macroDroidStopUrl: macroDroidStopUrl.trim(),
       });
     } else {
       updateSettings({
@@ -273,6 +309,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
         oneSignalEnabled,
         oneSignalAppId: oneSignalAppId.trim(),
         oneSignalProxyUrl: oneSignalProxyUrl.trim(),
+        macroDroidEnabled,
+        macroDroidStartUrl: macroDroidStartUrl.trim(),
+        macroDroidStopUrl: macroDroidStopUrl.trim(),
       });
     }
 
@@ -738,6 +777,171 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                     <span>Test 0 min (koniec)</span>
                   </button>
                 </div>
+              </div>
+            )}
+          </div>
+
+          {/* Section E: MacroDroid (Sekundowy licznik na ekranie blokady + własne dźwięki MP3) */}
+          <div className="rounded-2xl bg-gradient-to-br from-cyan-950/35 via-slate-900 to-slate-900 border border-cyan-500/30 shadow-lg overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowMacroDroidPanel((prev) => !prev)}
+              className="w-full p-4 flex items-center justify-between gap-2 text-left hover:bg-cyan-500/5 transition cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-cyan-500/20 text-cyan-400 flex items-center justify-center shrink-0">
+                  <Zap className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h4 className="text-xs font-bold text-white flex items-center gap-1.5 flex-wrap">
+                    <span>MacroDroid — sekundowy licznik</span>
+                    <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-semibold border ${
+                      macroDroidEnabled && macroDroidStartUrl.trim()
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                        : 'bg-slate-800 text-slate-400 border-slate-700'
+                    }`}>
+                      {macroDroidEnabled && macroDroidStartUrl.trim() ? 'Połączono' : 'Opcjonalne'}
+                    </span>
+                  </h4>
+                  <p className="text-[10px] text-slate-400 truncate">
+                    Stoper na ekranie blokady i własne dźwięki MP3 przez aplikację MacroDroid
+                  </p>
+                </div>
+              </div>
+              {showMacroDroidPanel ? (
+                <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+              )}
+            </button>
+
+            {showMacroDroidPanel && (
+              <div className="px-4 pb-4 space-y-3 border-t border-cyan-500/15 pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-slate-200">
+                    Wysyłaj START i STOP do mojego MacroDroida
+                  </span>
+                  <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={macroDroidEnabled}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setMacroDroidEnabled(checked);
+                        updateSettings({ macroDroidEnabled: checked });
+                      }}
+                      className="sr-only peer"
+                    />
+                    <div className="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-cyan-500"></div>
+                  </label>
+                </div>
+
+                <div>
+                  <label className="block text-slate-300 font-medium mb-1 text-[11px]">
+                    Link Webhook MacroDroid (START)
+                  </label>
+                  <input
+                    type="url"
+                    placeholder="https://trigger.macrodroid.com/TWOJ-ID/start"
+                    value={macroDroidStartUrl}
+                    onChange={(e) => setMacroDroidStartUrl(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white text-xs font-mono focus:outline-none focus:border-cyan-500 placeholder:text-slate-600"
+                  />
+                  {macroDroidStartUrl.trim() && (
+                    <p className="text-[10px] text-cyan-300/90 mt-1 font-mono break-all">
+                      STOP wyśle automatycznie na: {resolveMacroDroidStopUrl(macroDroidStartUrl, macroDroidStopUrl) || '—'}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-slate-400 font-medium mb-1 text-[10px]">
+                    Inny link dla STOP <span className="text-slate-500">(zostaw puste, jeśli używasz końcówki /start i /stop)</span>
+                  </label>
+                  <input
+                    type="url"
+                    placeholder="https://trigger.macrodroid.com/TWOJ-ID/stop"
+                    value={macroDroidStopUrl}
+                    onChange={(e) => setMacroDroidStopUrl(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-slate-200 text-[11px] font-mono focus:outline-none focus:border-cyan-500 placeholder:text-slate-600"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleTestMacroDroid('start')}
+                    disabled={isTestingMacroDroid || !macroDroidStartUrl.trim()}
+                    className="py-2 px-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-40 active:scale-95"
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    <span>Test START (15s)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleTestMacroDroid('stop')}
+                    disabled={isTestingMacroDroid || !macroDroidStartUrl.trim()}
+                    className="py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-40 active:scale-95"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-rose-400" />
+                    <span>Test STOP</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowMacroDroidGuide((prev) => !prev)}
+                    className="py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95"
+                  >
+                    <Info className="w-3.5 h-3.5 text-amber-400" />
+                    <span>{showMacroDroidGuide ? 'Ukryj instrukcję' : 'Jak ustawić?'}</span>
+                  </button>
+                </div>
+
+                {macroDroidFeedback && (
+                  <div className={`p-2.5 rounded-xl border text-xs flex items-start gap-2 animate-in fade-in ${
+                    macroDroidFeedback.success
+                      ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-200'
+                      : 'bg-rose-500/15 border-rose-500/30 text-rose-200'
+                  }`}>
+                    {macroDroidFeedback.success ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    )}
+                    <p className="text-[11px] leading-relaxed">{macroDroidFeedback.message}</p>
+                  </div>
+                )}
+
+                {showMacroDroidGuide && (
+                  <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5 text-[11px] text-slate-300 animate-in fade-in">
+                    <h5 className="font-bold text-white flex items-center gap-1.5 text-xs">
+                      <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+                      Konfiguracja MacroDroid w 2 minuty (2 proste makra):
+                    </h5>
+                    <div className="space-y-2">
+                      <div className="p-2 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1">
+                        <p className="font-bold text-cyan-300">Makro 1: „Przerwa START”</p>
+                        <ol className="list-decimal pl-4 space-y-1 text-slate-300">
+                          <li><strong>Wyzwalacz (Czerwony +):</strong> Łączność → <strong>Webhook (Url)</strong> → wpisz identyfikator <code className="text-amber-300">start</code> i skopiuj cały link (wklej go wyżej!).</li>
+                          <li><strong>Zmienne lokalne (na dole makra):</strong> dodaj liczby <code className="text-cyan-300">seconds</code>, <code className="text-cyan-300">warningSeconds</code>, <code className="text-cyan-300">finalDelaySeconds</code> oraz tekst <code className="text-cyan-300">returnTime</code> (MacroDroid sam je wypełni z linku!).</li>
+                          <li><strong>Akcja 1 (Niebieski +):</strong> Powiadomienie → <strong>Wyświetl powiadomienie</strong> (lub <strong>Stoper / Minutnik</strong> w aplikacji Zegar: ustaw czas <code className="text-cyan-300">[lv=seconds]</code> s → daje sekundowy licznik na ekranie blokady!).</li>
+                          <li><strong>Akcja 2 (Ostrzeżenie 3 min):</strong> <em>Poczekaj przed następną akcją</em> <code className="text-cyan-300">[lv=warningSeconds]</code> s → <strong>Odtwórz/Zatrzymaj dźwięk</strong> (wybierz Dzwonek nr 1).</li>
+                          <li><strong>Akcja 3 (Koniec 0 min):</strong> <em>Poczekaj przed następną akcją</em> <code className="text-cyan-300">[lv=finalDelaySeconds]</code> s → <strong>Ekran włączony</strong> + <strong>Odtwórz dźwięk</strong> (wybierz głośny Alarm nr 2!).</li>
+                        </ol>
+                      </div>
+
+                      <div className="p-2 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1">
+                        <p className="font-bold text-rose-300">Makro 2: „Przerwa STOP”</p>
+                        <ol className="list-decimal pl-4 space-y-1 text-slate-300">
+                          <li><strong>Wyzwalacz (Czerwony +):</strong> Łączność → <strong>Webhook (Url)</strong> → wpisz identyfikator <code className="text-amber-300">stop</code> (PrzerwaPro sama podmieni <code>/start</code> na <code>/stop</code>!).</li>
+                          <li><strong>Akcja 1 (Niebieski +):</strong> Akcje MacroDroid → <strong>Anuluj akcje makra</strong> → wybierz <em>„Przerwa START”</em> (od razu kasuje odliczanie i alarmy).</li>
+                          <li><strong>Akcja 2:</strong> Powiadomienie → <strong>Wyczyść powiadomienia</strong> (lub zatrzymaj minutnik).</li>
+                        </ol>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

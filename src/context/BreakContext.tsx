@@ -54,6 +54,10 @@ import {
   sendOneSignalTestPush,
   normalizeOneSignalProxyUrl,
 } from '../utils/oneSignalService';
+import {
+  triggerMacroDroidStart,
+  triggerMacroDroidStop,
+} from '../utils/macroDroidService';
 
 interface BreakContextType {
   settings: UserSettings;
@@ -140,6 +144,9 @@ const DEFAULT_SETTINGS: UserSettings = {
   oneSignalEnabled: true,
   oneSignalAppId: DEFAULT_ONESIGNAL_APP_ID,
   oneSignalProxyUrl: '',
+  macroDroidEnabled: false,
+  macroDroidStartUrl: '',
+  macroDroidStopUrl: '',
 };
 
 const BreakContext = createContext<BreakContextType | undefined>(undefined);
@@ -311,12 +318,26 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       stopBackgroundKeepAlive();
       cancelServiceWorkerAlarms();
       cancelOneSignalBreakAlarms(settings.oneSignalProxyUrl || settings.googleSheetsUrl);
+      if (settings.macroDroidEnabled && settings.macroDroidStartUrl) {
+        void triggerMacroDroidStop({
+          startUrl: settings.macroDroidStartUrl,
+          stopUrl: settings.macroDroidStopUrl,
+          userName: settings.googleChatUserName,
+        });
+      }
     } else if (resolution === 'discard') {
       setActiveBreak(null);
       clearSystemNotificationBar();
       stopBackgroundKeepAlive();
       cancelServiceWorkerAlarms();
       cancelOneSignalBreakAlarms(settings.oneSignalProxyUrl || settings.googleSheetsUrl);
+      if (settings.macroDroidEnabled && settings.macroDroidStartUrl) {
+        void triggerMacroDroidStop({
+          startUrl: settings.macroDroidStartUrl,
+          stopUrl: settings.macroDroidStopUrl,
+          userName: settings.googleChatUserName,
+        });
+      }
     }
     setPowerOffWarning(null);
   };
@@ -913,6 +934,16 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }).catch(() => {});
     }
 
+    if (settings.macroDroidEnabled && settings.macroDroidStartUrl) {
+      triggerMacroDroidStart({
+        startUrl: settings.macroDroidStartUrl,
+        remainingSeconds: limitDelaySeconds,
+        warningMinutes: settings.warningMinutesBeforeEnd,
+        returnTimeLabel,
+        userName: settings.googleChatUserName || 'Pracownik',
+      }).catch(() => {});
+    }
+
     const webhookToUse = (settings.googleChatWebhookUrl && settings.googleChatWebhookUrl.trim()) || TEAM_SHARED_WEBHOOK;
     setLastWebhookStatus({ status: 'sending', message: 'Wysyłanie na Google Chat...' });
     sendGoogleChatWebhook({
@@ -938,6 +969,13 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     cancelServiceWorkerAlarms();
     cancelOneSignalBreakAlarms(settings.oneSignalProxyUrl || settings.googleSheetsUrl);
+    if (settings.macroDroidEnabled && settings.macroDroidStartUrl) {
+      void triggerMacroDroidStop({
+        startUrl: settings.macroDroidStartUrl,
+        stopUrl: settings.macroDroidStopUrl,
+        userName: settings.googleChatUserName,
+      });
+    }
 
     const now = new Date();
     const startMs = new Date(activeBreak.startTime).getTime();
@@ -1087,6 +1125,13 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       stopBackgroundKeepAlive();
       cancelServiceWorkerAlarms();
       cancelOneSignalBreakAlarms(settings.oneSignalProxyUrl || settings.googleSheetsUrl);
+      if (settings.macroDroidEnabled && settings.macroDroidStartUrl) {
+        void triggerMacroDroidStop({
+          startUrl: settings.macroDroidStartUrl,
+          stopUrl: settings.macroDroidStopUrl,
+          userName: settings.googleChatUserName,
+        });
+      }
     } else if (undoState.type === 'stop') {
       const { completedBreak } = undoState.payload || {};
       if (completedBreak) {
