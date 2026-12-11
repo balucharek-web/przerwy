@@ -30,38 +30,66 @@ function writeAscii(view: DataView, offset: number, str: string) {
 }
 
 /**
- * Generates a finite 8 kHz 8-bit unsigned mono PCM WAV Blob with an ultra-quiet
- * 25 Hz sub-bass dither (~ -42 dB before audio.volume=0.015 => ~ -78 dB total, inaudible)
- * so Chrome Android's silence detector never suppresses the lock-screen Media Player widget.
+ * Generates a finite 8 kHz 16-bit signed mono PCM WAV Blob containing a pure 20 Hz sine wave
+ * at ~ -26 dBFS digital RMS (with audio.volume = 0.85).
+ *
+ * Why 20 Hz pure sine at -26 dBFS?
+ * - Chromium's AudioPowerMonitor rejects audio quieter than -50 dBFS as "silent" and refuses
+ *   to create an Android MediaSession / lock-screen Media Player notification.
+ * - At -26 dBFS, Chromium reliably marks the element as AUDIBLE and displays the native
+ *   Android MediaStyle player widget on both the notification shade and lock screen.
+ * - Smartphone micro-speakers cannot acoustically reproduce 20 Hz (cutoff ~250–350 Hz) and
+ *   16-bit pure sine has zero harmonics / zero hiss, making it completely silent to human ears.
  */
 function buildSilentWavBlob(durationSeconds: number): Blob {
   const clampedDuration = Math.max(MIN_DURATION_SEC, Math.min(MAX_DURATION_SEC, Math.ceil(durationSeconds)));
   const numSamples = clampedDuration * SAMPLE_RATE;
+  const bytesPerSample = 2; // 16-bit signed PCM
+  const dataSize = numSamples * bytesPerSample;
   const headerSize = 44;
-  const buffer = new ArrayBuffer(headerSize + numSamples);
+  const buffer = new ArrayBuffer(headerSize + dataSize);
   const view = new DataView(buffer);
 
   writeAscii(view, 0, 'RIFF');
-  view.setUint32(4, 36 + numSamples, true);
+  view.setUint32(4, 36 + dataSize, true);
   writeAscii(view, 8, 'WAVE');
   writeAscii(view, 12, 'fmt ');
   view.setUint32(16, 16, true); // PCM chunk size
   view.setUint16(20, 1, true); // PCM format
   view.setUint16(22, 1, true); // Mono
   view.setUint32(24, SAMPLE_RATE, true);
-  view.setUint32(28, SAMPLE_RATE, true); // ByteRate (SampleRate * NumChannels * BitsPerSample/8)
-  view.setUint16(32, 1, true); // BlockAlign
-  view.setUint16(34, 8, true); // BitsPerSample (8-bit unsigned)
+  view.setUint32(28, SAMPLE_RATE * bytesPerSample, true); // ByteRate
+  view.setUint16(32, bytesPerSample, true); // BlockAlign
+  view.setUint16(34, 16, true); // BitsPerSample (16-bit signed LE)
   writeAscii(view, 36, 'data');
-  view.setUint32(40, numSamples, true);
+  view.setUint32(40, dataSize, true);
 
-  // Fill PCM data with silence (128) + tiny 1-LSB sub-audible 25 Hz oscillation (128 / 129)
-  const samples = new Uint8Array(buffer, headerSize);
-  samples.fill(128);
-  const halfPeriod = Math.floor(SAMPLE_RATE / 50); // 160 samples -> 25 Hz
-  for (let i = 0; i < numSamples; i += halfPeriod * 2) {
-    const end = Math.min(i + halfPeriod, numSamples);
-    samples.fill(129, i, end);
+  // Precompute one exact 20 Hz cycle (8000 / 20 = 400 samples) for super-fast generation
+  const freq = 20;
+  const cycleLength = Math.round(SAMPLE_RATE / freq); // 400 samples
+  const peakAmplitude = Math.round(0.08 * 32767); // ~2621 (~ -22 dBFS peak, -26.4 dBFS RMS at vol 0.85)
+  const oneCycle = new Int16Array(cycleLength);
+  for (let i = 0; i < cycleLength; i++) {
+    oneCycle[i] = Math.round(Math.sin((2 * Math.PI * i) / cycleLength) * peakAmplitude);
+  }
+
+  const samples = new Int16Array(buffer, headerSize, numSamples);
+  for (let offset = 0; offset < numSamples; offset += cycleLength) {
+    const remaining = numSamples - offset;
+    if (remaining >= cycleLength) {
+      samples.set(oneCycle, offset);
+    } else {
+      samples.set(oneCycle.subarray(0, remaining), offset);
+    }
+  }
+
+  // Smooth 150 ms fade-in & fade-out to prevent any start/stop click
+  const fadeSamples = Math.min(Math.floor(SAMPLE_RATE * 0.15), Math.floor(numSamples / 4));
+  for (let i = 0; i < fadeSamples; i++) {
+    const gain = i / fadeSamples;
+    samples[i] = Math.round(samples[i] * gain);
+    const tailIdx = numSamples - 1 - i;
+    samples[tailIdx] = Math.round(samples[tailIdx] * gain);
   }
 
   return new Blob([buffer], { type: 'audio/wav' });
@@ -74,8 +102,15 @@ function getOrCreateAudioElement(): HTMLAudioElement | null {
     audioEl.preload = 'auto';
     audioEl.loop = false;
     audioEl.muted = false;
-    audioEl.volume = 0.015; // Completely inaudible (~ -78 dB combined with 1-LSB PCM)
+    audioEl.volume = 0.85; // Combined with 20 Hz -22 dBFS 16-bit sine => -26.4 dBFS digital RMS (passes Chrome -50 dBFS threshold!)
     audioEl.setAttribute('playsinline', 'true');
+    audioEl.style.display = 'none';
+    audioEl.setAttribute('aria-hidden', 'true');
+    if (document.body) {
+      document.body.appendChild(audioEl);
+    }
+  } else if (document.body && !document.body.contains(audioEl)) {
+    document.body.appendChild(audioEl);
   }
   return audioEl;
 }
@@ -181,7 +216,7 @@ export function startLockScreenMediaPlayer(params: LockScreenPlayerParams): bool
     activeBlobUrl = URL.createObjectURL(wavBlob);
 
     el.src = activeBlobUrl;
-    el.volume = 0.015;
+    el.volume = 0.85;
     el.muted = false;
     el.loop = false;
 
@@ -200,16 +235,7 @@ export function startLockScreenMediaPlayer(params: LockScreenPlayerParams): bool
       }
     };
 
-    el.onloadedmetadata = () => {
-      if (initialElapsed > 0) {
-        try {
-          el.currentTime = initialElapsed;
-        } catch {}
-      }
-      applySeekAndMetadata();
-    };
-
-    el.onplay = () => {
+    const refreshSession = () => {
       updateMediaSessionMetadata({
         returnTimeLabel: params.returnTimeLabel,
         durationSeconds: durationSec,
@@ -218,6 +244,18 @@ export function startLockScreenMediaPlayer(params: LockScreenPlayerParams): bool
       });
       applySeekAndMetadata();
     };
+
+    el.onloadedmetadata = () => {
+      if (initialElapsed > 0) {
+        try {
+          el.currentTime = initialElapsed;
+        } catch {}
+      }
+      refreshSession();
+    };
+
+    el.onplay = refreshSession;
+    el.onplaying = refreshSession;
 
     el.onpause = () => {
       syncPositionState(el.currentTime || 0, activeDurationSec, false);
@@ -323,6 +361,7 @@ export function stopLockScreenMediaPlayer(): void {
     if (audioEl) {
       audioEl.onloadedmetadata = null;
       audioEl.onplay = null;
+      audioEl.onplaying = null;
       audioEl.onpause = null;
       audioEl.onended = null;
       audioEl.pause();

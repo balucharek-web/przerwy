@@ -846,7 +846,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                   <div className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-200 text-[11px] flex items-start gap-2 animate-in fade-in">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                     <p className="leading-relaxed">
-                      <strong>Test działa ({lockPlayerTestRemainingSec}s)!</strong> Zablokuj teraz ekran przyciskiem zasilania i sprawdź licznik. Nic nie zostało wysłane na Google Chat.
+                      <strong>Test działa ({lockPlayerTestRemainingSec}s)!</strong> Zsuń górny pasek powiadomień albo zablokuj telefon i <strong>raz dotknij ekranu</strong>, aby podświetlić ekran blokady — powinna tam być karta z tykającym czasem. Nic nie wysłano na Google Chat.
                     </p>
                   </div>
                 </div>
