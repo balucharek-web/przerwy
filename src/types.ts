@@ -39,9 +39,7 @@ export interface UserSettings {
   oneSignalEnabled?: boolean; // default true when configured: schedules real background OneSignal Web Push alarms
   oneSignalAppId?: string; // Public OneSignal App ID (UUID)
   oneSignalProxyUrl?: string; // Optional proxy URL for static GitHub Pages hosting
-  macroDroidEnabled?: boolean; // Optional personal MacroDroid Webhook integration for native Android countdown & custom sounds
-  macroDroidStartUrl?: string; // e.g. https://trigger.macrodroid.com/<uuid>/start
-  macroDroidStopUrl?: string; // Optional explicit stop URL (auto-derives /stop from /start if blank)
+  lockScreenPlayerEnabled?: boolean; // default true: native Android Media Player live second-by-second timer on lock screen & notification bar
 }
 
 export interface WebhookLog {

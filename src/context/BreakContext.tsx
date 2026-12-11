@@ -12,7 +12,6 @@ import { sendGoogleChatWebhook, flushOfflineWebhookQueue } from '../utils/google
 import { 
   clearSystemNotificationBar, 
   getControlChannel, 
-  bindMediaSessionHandlers,
   cancelServiceWorkerAlarms
 } from '../utils/notificationControl';
 import {
@@ -55,9 +54,10 @@ import {
   normalizeOneSignalProxyUrl,
 } from '../utils/oneSignalService';
 import {
-  triggerMacroDroidStart,
-  triggerMacroDroidStop,
-} from '../utils/macroDroidService';
+  startLockScreenMediaPlayer,
+  syncLockScreenMediaPlayer,
+  stopLockScreenMediaPlayer,
+} from '../utils/lockScreenPlayerService';
 
 interface BreakContextType {
   settings: UserSettings;
@@ -144,9 +144,7 @@ const DEFAULT_SETTINGS: UserSettings = {
   oneSignalEnabled: true,
   oneSignalAppId: DEFAULT_ONESIGNAL_APP_ID,
   oneSignalProxyUrl: '',
-  macroDroidEnabled: false,
-  macroDroidStartUrl: '',
-  macroDroidStopUrl: '',
+  lockScreenPlayerEnabled: true,
 };
 
 const BreakContext = createContext<BreakContextType | undefined>(undefined);
@@ -175,6 +173,9 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
         if (parsed.oneSignalEnabled === undefined) {
           parsed.oneSignalEnabled = true;
+        }
+        if (parsed.lockScreenPlayerEnabled === undefined) {
+          parsed.lockScreenPlayerEnabled = true;
         }
         // Disable legacy fake local notification bar & local browser notification imitations
         parsed.notificationBarControlsEnabled = false;
@@ -316,28 +317,16 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setActiveBreak(null);
       clearSystemNotificationBar();
       stopBackgroundKeepAlive();
+      stopLockScreenMediaPlayer();
       cancelServiceWorkerAlarms();
       cancelOneSignalBreakAlarms(settings.oneSignalProxyUrl || settings.googleSheetsUrl);
-      if (settings.macroDroidEnabled && settings.macroDroidStartUrl) {
-        void triggerMacroDroidStop({
-          startUrl: settings.macroDroidStartUrl,
-          stopUrl: settings.macroDroidStopUrl,
-          userName: settings.googleChatUserName,
-        });
-      }
     } else if (resolution === 'discard') {
       setActiveBreak(null);
       clearSystemNotificationBar();
       stopBackgroundKeepAlive();
+      stopLockScreenMediaPlayer();
       cancelServiceWorkerAlarms();
       cancelOneSignalBreakAlarms(settings.oneSignalProxyUrl || settings.googleSheetsUrl);
-      if (settings.macroDroidEnabled && settings.macroDroidStartUrl) {
-        void triggerMacroDroidStop({
-          startUrl: settings.macroDroidStartUrl,
-          stopUrl: settings.macroDroidStopUrl,
-          userName: settings.googleChatUserName,
-        });
-      }
     }
     setPowerOffWarning(null);
   };
@@ -388,6 +377,24 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
     if (newSettings.vibrationIntensity) {
       setVibrationIntensity(newSettings.vibrationIntensity);
+    }
+    if (newSettings.lockScreenPlayerEnabled === false) {
+      stopLockScreenMediaPlayer();
+    } else if (newSettings.lockScreenPlayerEnabled === true && activeBreak) {
+      const startMs = new Date(activeBreak.startTime).getTime();
+      const elapsedSec = Math.max(0, Math.floor((Date.now() - startMs) / 1000));
+      const allowanceSec = (newSettings.dailyAllowanceMinutes ?? settings.dailyAllowanceMinutes) * 60;
+      const totalRemainingAtStart = Math.max(0, allowanceSec - todayCompletedSeconds);
+      const returnDate = new Date(startMs + totalRemainingAtStart * 1000);
+      const pad2 = (n: number) => String(n).padStart(2, '0');
+      const returnTimeLabel = `${pad2(returnDate.getHours())}:${pad2(returnDate.getMinutes())}`;
+      startLockScreenMediaPlayer({
+        durationSeconds: totalRemainingAtStart > 0 ? totalRemainingAtStart : allowanceSec,
+        elapsedSeconds: elapsedSec,
+        startTimestampMs: startMs,
+        returnTimeLabel,
+        isOverLimit: totalRemainingAtStart <= 0 || elapsedSec >= totalRemainingAtStart,
+      });
     }
   };
 
@@ -623,10 +630,12 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [activeBreak]);
 
-  // Ensure Chrome never displays duplicate media player widget
+  // Stop built-in lock-screen media player whenever no break is active or setting is disabled
   useEffect(() => {
-    bindMediaSessionHandlers();
-  }, []);
+    if (!activeBreak || settings.lockScreenPlayerEnabled === false) {
+      stopLockScreenMediaPlayer();
+    }
+  }, [activeBreak, settings.lockScreenPlayerEnabled]);
 
   // Save logs
   useEffect(() => {
@@ -690,6 +699,9 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         updateTimer();
+        if (settings.lockScreenPlayerEnabled !== false) {
+          syncLockScreenMediaPlayer();
+        }
         if (settings.keepScreenAwakeDuringBreak) {
           requestScreenWakeLock();
         }
@@ -902,20 +914,30 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setUndoState(null);
     }, 8000);
 
-    // Schedule ALL real cloud Web Push notifications via OneSignal (Start return-time, Warning, Limit, +5 min Overtime)
     const totalRemainingAtStart = Math.max(0, allowanceSeconds - todayCompletedSeconds);
     const warningThresholdSeconds = settings.warningMinutesBeforeEnd * 60;
     const warningDelaySeconds = Math.max(0, totalRemainingAtStart - warningThresholdSeconds);
     const limitDelaySeconds = Math.max(0, totalRemainingAtStart);
     const overtimeDelaySeconds = limitDelaySeconds + 5 * 60;
 
-    const nowMs = Date.now();
+    const nowMs = now.getTime();
     const pad2 = (n: number) => String(n).padStart(2, '0');
     const startDate = new Date(nowMs);
     const returnDate = new Date(nowMs + limitDelaySeconds * 1000);
     const startTimeLabel = `${pad2(startDate.getHours())}:${pad2(startDate.getMinutes())}`;
     const returnTimeLabel = `${pad2(returnDate.getHours())}:${pad2(returnDate.getMinutes())}`;
     const remainingMinutes = Math.max(1, Math.ceil(totalRemainingAtStart / 60));
+
+    // Synchronously start built-in lock-screen live timer (Android MediaStyle player) inside user click gesture
+    if (settings.lockScreenPlayerEnabled !== false) {
+      startLockScreenMediaPlayer({
+        durationSeconds: limitDelaySeconds > 0 ? limitDelaySeconds : allowanceSeconds,
+        elapsedSeconds: 0,
+        startTimestampMs: nowMs,
+        returnTimeLabel,
+        isOverLimit: limitDelaySeconds <= 0,
+      });
+    }
 
     if (settings.oneSignalEnabled !== false) {
       scheduleOneSignalBreakAlarms({
@@ -930,16 +952,6 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         overtimeTimeMs: nowMs + overtimeDelaySeconds * 1000,
         warningMinutes: settings.warningMinutesBeforeEnd,
         allowanceMinutes: settings.dailyAllowanceMinutes,
-        userName: settings.googleChatUserName || 'Pracownik',
-      }).catch(() => {});
-    }
-
-    if (settings.macroDroidEnabled && settings.macroDroidStartUrl) {
-      triggerMacroDroidStart({
-        startUrl: settings.macroDroidStartUrl,
-        remainingSeconds: limitDelaySeconds,
-        warningMinutes: settings.warningMinutesBeforeEnd,
-        returnTimeLabel,
         userName: settings.googleChatUserName || 'Pracownik',
       }).catch(() => {});
     }
@@ -968,14 +980,8 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }, 1200);
 
     cancelServiceWorkerAlarms();
+    stopLockScreenMediaPlayer();
     cancelOneSignalBreakAlarms(settings.oneSignalProxyUrl || settings.googleSheetsUrl);
-    if (settings.macroDroidEnabled && settings.macroDroidStartUrl) {
-      void triggerMacroDroidStop({
-        startUrl: settings.macroDroidStartUrl,
-        stopUrl: settings.macroDroidStopUrl,
-        userName: settings.googleChatUserName,
-      });
-    }
 
     const now = new Date();
     const startMs = new Date(activeBreak.startTime).getTime();
@@ -1123,15 +1129,9 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setActiveBreak(null);
       clearSystemNotificationBar();
       stopBackgroundKeepAlive();
+      stopLockScreenMediaPlayer();
       cancelServiceWorkerAlarms();
       cancelOneSignalBreakAlarms(settings.oneSignalProxyUrl || settings.googleSheetsUrl);
-      if (settings.macroDroidEnabled && settings.macroDroidStartUrl) {
-        void triggerMacroDroidStop({
-          startUrl: settings.macroDroidStartUrl,
-          stopUrl: settings.macroDroidStopUrl,
-          userName: settings.googleChatUserName,
-        });
-      }
     } else if (undoState.type === 'stop') {
       const { completedBreak } = undoState.payload || {};
       if (completedBreak) {
@@ -1140,6 +1140,22 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ...completedBreak,
           endTime: null,
         });
+        if (settings.lockScreenPlayerEnabled !== false && completedBreak.startTime) {
+          const startMs = new Date(completedBreak.startTime).getTime();
+          const elapsedSec = Math.max(0, Math.floor((Date.now() - startMs) / 1000));
+          const completedBeforeThis = Math.max(0, todayCompletedSeconds - (completedBreak.durationSeconds || 0));
+          const totalRemainingAtStart = Math.max(0, allowanceSeconds - completedBeforeThis);
+          const returnDate = new Date(startMs + totalRemainingAtStart * 1000);
+          const pad2 = (n: number) => String(n).padStart(2, '0');
+          const returnTimeLabel = `${pad2(returnDate.getHours())}:${pad2(returnDate.getMinutes())}`;
+          startLockScreenMediaPlayer({
+            durationSeconds: totalRemainingAtStart > 0 ? totalRemainingAtStart : allowanceSeconds,
+            elapsedSeconds: elapsedSec,
+            startTimestampMs: startMs,
+            returnTimeLabel,
+            isOverLimit: totalRemainingAtStart <= 0 || elapsedSec >= totalRemainingAtStart,
+          });
+        }
       }
     }
     setUndoState(null);
@@ -1177,12 +1193,14 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setBreaks((prev) => prev.filter((b) => b.dayKey !== currentDayKey));
     if (activeBreak) {
       setActiveBreak(null);
+      stopLockScreenMediaPlayer();
     }
   };
 
   const clearAllHistory = () => {
     setBreaks([]);
     setActiveBreak(null);
+    stopLockScreenMediaPlayer();
     setWebhookLogs([]);
   };
 

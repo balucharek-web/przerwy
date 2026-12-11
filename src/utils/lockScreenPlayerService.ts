@@ -1,0 +1,339 @@
+/**
+ * Built-in Lock-Screen Live Second-by-Second Timer (Media Session API) for PrzerwaPro
+ *
+ * Works 100% free inside Chrome on work Android phones (zero APK, zero Play Store apps, zero ads).
+ *
+ * How it works:
+ * - Generates an inaudible 8 kHz 8-bit PCM WAV Blob whose exact duration matches the remaining break time.
+ * - Plays it inside an HTMLAudioElement at whisper-low non-zero amplitude (~ -78 dB, completely inaudible)
+ *   so Android Chrome treats it as active media and displays Android's native MediaStyle player widget
+ *   on BOTH the unlocked notification shade AND the lock screen.
+ * - Android System UI itself ticks the timer second-by-second (00:01, 00:02, 00:03... / 30:00)
+ *   with a live progress bar even while the screen is locked!
+ * - Runs alongside OneSignal Cloud Push (so even if the user plays YouTube/Spotify and Android pauses
+ *   the silent track, cloud push alarms at 3 min / 0 min / +5 min still fire reliably).
+ */
+
+const SAMPLE_RATE = 8000;
+const MIN_DURATION_SEC = 60;
+const MAX_DURATION_SEC = 3600; // 60 min max (~28.8 MB buffer, instantly freed on Stop)
+
+let audioEl: HTMLAudioElement | null = null;
+let activeBlobUrl: string | null = null;
+let activeDurationSec = 1800;
+let activeStartTimestampMs = 0;
+
+function writeAscii(view: DataView, offset: number, str: string) {
+  for (let i = 0; i < str.length; i++) {
+    view.setUint8(offset + i, str.charCodeAt(i));
+  }
+}
+
+/**
+ * Generates a finite 8 kHz 8-bit unsigned mono PCM WAV Blob with an ultra-quiet
+ * 25 Hz sub-bass dither (~ -42 dB before audio.volume=0.015 => ~ -78 dB total, inaudible)
+ * so Chrome Android's silence detector never suppresses the lock-screen Media Player widget.
+ */
+function buildSilentWavBlob(durationSeconds: number): Blob {
+  const clampedDuration = Math.max(MIN_DURATION_SEC, Math.min(MAX_DURATION_SEC, Math.ceil(durationSeconds)));
+  const numSamples = clampedDuration * SAMPLE_RATE;
+  const headerSize = 44;
+  const buffer = new ArrayBuffer(headerSize + numSamples);
+  const view = new DataView(buffer);
+
+  writeAscii(view, 0, 'RIFF');
+  view.setUint32(4, 36 + numSamples, true);
+  writeAscii(view, 8, 'WAVE');
+  writeAscii(view, 12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, SAMPLE_RATE, true);
+  view.setUint32(28, SAMPLE_RATE, true); // ByteRate (SampleRate * NumChannels * BitsPerSample/8)
+  view.setUint16(32, 1, true); // BlockAlign
+  view.setUint16(34, 8, true); // BitsPerSample (8-bit unsigned)
+  writeAscii(view, 36, 'data');
+  view.setUint32(40, numSamples, true);
+
+  // Fill PCM data with silence (128) + tiny 1-LSB sub-audible 25 Hz oscillation (128 / 129)
+  const samples = new Uint8Array(buffer, headerSize);
+  samples.fill(128);
+  const halfPeriod = Math.floor(SAMPLE_RATE / 50); // 160 samples -> 25 Hz
+  for (let i = 0; i < numSamples; i += halfPeriod * 2) {
+    const end = Math.min(i + halfPeriod, numSamples);
+    samples.fill(129, i, end);
+  }
+
+  return new Blob([buffer], { type: 'audio/wav' });
+}
+
+function getOrCreateAudioElement(): HTMLAudioElement | null {
+  if (typeof document === 'undefined') return null;
+  if (!audioEl) {
+    audioEl = document.createElement('audio');
+    audioEl.preload = 'auto';
+    audioEl.loop = false;
+    audioEl.muted = false;
+    audioEl.volume = 0.015; // Completely inaudible (~ -78 dB combined with 1-LSB PCM)
+    audioEl.setAttribute('playsinline', 'true');
+  }
+  return audioEl;
+}
+
+function getAppBaseUrl(): string {
+  if (typeof window === 'undefined') return '';
+  const pathname = window.location.pathname || '/';
+  const dirPath = pathname.endsWith('/') ? pathname.slice(0, -1) : pathname.replace(/\/[^/]*$/, '');
+  return `${window.location.origin}${dirPath}`;
+}
+
+function updateMediaSessionMetadata(params: {
+  returnTimeLabel: string;
+  durationSeconds: number;
+  isOverLimit?: boolean;
+}) {
+  if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') {
+    return;
+  }
+
+  const appBase = getAppBaseUrl();
+  const minutesLabel = Math.max(1, Math.round(params.durationSeconds / 60));
+
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: params.isOverLimit
+        ? '🚨 Przekroczony limit przerwy!'
+        : `☕ Przerwa • Powrót o ${params.returnTimeLabel}`,
+      artist: params.isOverLimit
+        ? 'PrzerwaPro • Wracaj na stanowisko'
+        : `PrzerwaPro • Limit tej przerwy: ${minutesLabel} min`,
+      album: 'Sekundowy licznik na żywo',
+      artwork: [
+        { src: `${appBase}/pwa-192x192.png`, sizes: '192x192', type: 'image/png' },
+        { src: `${appBase}/pwa-512x512.png`, sizes: '512x512', type: 'image/png' },
+      ],
+    });
+  } catch {
+    // Ignore metadata errors on unsupported browsers
+  }
+}
+
+function syncPositionState(positionSeconds: number, durationSeconds: number, isPlaying: boolean) {
+  if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+  try {
+    navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+    if (typeof navigator.mediaSession.setPositionState === 'function') {
+      const safeDuration = Math.max(1, durationSeconds);
+      const safePosition = Math.max(0, Math.min(safeDuration, positionSeconds));
+      navigator.mediaSession.setPositionState({
+        duration: safeDuration,
+        playbackRate: 1.0,
+        position: safePosition,
+      });
+    }
+  } catch {
+    // Ignore positionState errors
+  }
+}
+
+export interface LockScreenPlayerParams {
+  durationSeconds: number; // Total time available for this break (e.g. 1800s = 30 min)
+  elapsedSeconds?: number; // Current elapsed time of this break (0 when starting fresh)
+  startTimestampMs: number;
+  returnTimeLabel: string;
+  isOverLimit?: boolean;
+}
+
+/**
+ * Starts the native Android Media Player widget on the notification bar and lock screen.
+ * MUST be invoked inside a user gesture (e.g. clicking START) for Chrome autoplay compliance.
+ */
+export function startLockScreenMediaPlayer(params: LockScreenPlayerParams): boolean {
+  if (typeof window === 'undefined') return false;
+
+  const el = getOrCreateAudioElement();
+  if (!el) return false;
+
+  try {
+    // Clean up any previous blob
+    if (activeBlobUrl) {
+      URL.revokeObjectURL(activeBlobUrl);
+      activeBlobUrl = null;
+    }
+
+    const durationSec = Math.max(
+      MIN_DURATION_SEC,
+      Math.min(MAX_DURATION_SEC, Math.ceil(params.durationSeconds > 0 ? params.durationSeconds : 1800))
+    );
+    const initialElapsed = Math.max(0, Math.min(durationSec - 1, Math.floor(params.elapsedSeconds || 0)));
+
+    activeDurationSec = durationSec;
+    activeStartTimestampMs = params.startTimestampMs;
+
+    const wavBlob = buildSilentWavBlob(durationSec);
+    activeBlobUrl = URL.createObjectURL(wavBlob);
+
+    el.src = activeBlobUrl;
+    el.volume = 0.015;
+    el.muted = false;
+    el.loop = false;
+
+    const applySeekAndMetadata = () => {
+      try {
+        const realElapsed = Math.max(
+          0,
+          Math.min(activeDurationSec - 0.5, (Date.now() - activeStartTimestampMs) / 1000)
+        );
+        if (Math.abs(el.currentTime - realElapsed) > 1.5) {
+          el.currentTime = realElapsed;
+        }
+        syncPositionState(realElapsed, activeDurationSec, !el.paused);
+      } catch {
+        // Ignore seek errors before metadata ready
+      }
+    };
+
+    el.onloadedmetadata = () => {
+      if (initialElapsed > 0) {
+        try {
+          el.currentTime = initialElapsed;
+        } catch {}
+      }
+      applySeekAndMetadata();
+    };
+
+    el.onplay = () => {
+      updateMediaSessionMetadata({
+        returnTimeLabel: params.returnTimeLabel,
+        durationSeconds: durationSec,
+        isOverLimit: params.isOverLimit,
+      });
+      applySeekAndMetadata();
+    };
+
+    el.onpause = () => {
+      syncPositionState(el.currentTime || 0, activeDurationSec, false);
+    };
+
+    // When the break time reaches 00:00 (end of track), keep showing 30:00 / 30:00 as overtime
+    el.onended = () => {
+      updateMediaSessionMetadata({
+        returnTimeLabel: params.returnTimeLabel,
+        durationSeconds: durationSec,
+        isOverLimit: true,
+      });
+      syncPositionState(activeDurationSec, activeDurationSec, false);
+    };
+
+    // Register MediaSession handlers so the lock-screen player stays accurate & pocket-safe
+    if ('mediaSession' in navigator) {
+      updateMediaSessionMetadata({
+        returnTimeLabel: params.returnTimeLabel,
+        durationSeconds: durationSec,
+        isOverLimit: params.isOverLimit,
+      });
+
+      const safeSetHandler = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+        try {
+          navigator.mediaSession.setActionHandler(action, handler);
+        } catch {
+          // Action not supported by this browser
+        }
+      };
+
+      safeSetHandler('play', () => {
+        const realElapsed = Math.max(
+          0,
+          Math.min(activeDurationSec - 0.5, (Date.now() - activeStartTimestampMs) / 1000)
+        );
+        try {
+          el.currentTime = realElapsed;
+        } catch {}
+        el.play().catch(() => {});
+      });
+
+      safeSetHandler('pause', () => {
+        el.pause();
+      });
+
+      // Disable seeking so accidental pocket touches cannot drag the timer bar
+      safeSetHandler('seekbackward', null);
+      safeSetHandler('seekforward', null);
+      safeSetHandler('seekto', null);
+      safeSetHandler('previoustrack', null);
+      safeSetHandler('nexttrack', null);
+    }
+
+    const playPromise = el.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch((err) => {
+        console.warn('[LockScreenPlayer] Autoplay blocked until interaction:', err);
+      });
+    }
+
+    return true;
+  } catch (err) {
+    console.warn('[LockScreenPlayer] Failed to start:', err);
+    return false;
+  }
+}
+
+/**
+ * Re-syncs the audio playback position with wall-clock time (e.g. when returning to the app).
+ */
+export function syncLockScreenMediaPlayer(): void {
+  if (!audioEl || !activeBlobUrl || !activeStartTimestampMs) return;
+  try {
+    const realElapsed = Math.max(0, (Date.now() - activeStartTimestampMs) / 1000);
+    if (realElapsed >= activeDurationSec) {
+      syncPositionState(activeDurationSec, activeDurationSec, false);
+      return;
+    }
+    if (!audioEl.paused && Math.abs(audioEl.currentTime - realElapsed) > 2) {
+      audioEl.currentTime = realElapsed;
+    }
+    syncPositionState(realElapsed, activeDurationSec, !audioEl.paused);
+  } catch {
+    // Ignore sync errors
+  }
+}
+
+/**
+ * Immediately stops the silent audio track, frees memory, and dismisses the Android lock-screen player.
+ */
+export function stopLockScreenMediaPlayer(): void {
+  activeStartTimestampMs = 0;
+  try {
+    if (audioEl) {
+      audioEl.onloadedmetadata = null;
+      audioEl.onplay = null;
+      audioEl.onpause = null;
+      audioEl.onended = null;
+      audioEl.pause();
+      audioEl.removeAttribute('src');
+      audioEl.load();
+    }
+  } catch {
+    // Ignore cleanup errors
+  }
+
+  if (activeBlobUrl) {
+    try {
+      URL.revokeObjectURL(activeBlobUrl);
+    } catch {}
+    activeBlobUrl = null;
+  }
+
+  if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+    try {
+      navigator.mediaSession.playbackState = 'none';
+      navigator.mediaSession.metadata = null;
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+export function isLockScreenMediaPlayerActive(): boolean {
+  return Boolean(audioEl && activeBlobUrl && !audioEl.paused);
+}
