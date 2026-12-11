@@ -824,10 +824,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
 
             <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-1.5 text-[10px] text-slate-300 leading-relaxed">
               <p>
-                Po kliknięciu <strong className="text-white">START</strong> na górnym pasku i ekranie blokady pojawia się systemowa karta z godziną powrotu, paskiem postępu i licznikiem biegnącym co sekundę — bez pobierania dodatkowych aplikacji i bez reklam.
+                Po kliknięciu <strong className="text-white">START</strong> na górnym pasku i ekranie blokady pojawia się karta z biegnącym co sekundę licznikiem (np. <strong className="text-emerald-300">⏳ Zostało 29:45 • Powrót 14:20</strong>) — bez pobierania dodatkowych aplikacji.
               </p>
               <p className="text-slate-400">
-                Wskazówka: jeśli w trakcie przerwy włączysz YouTube lub Spotify, Android przełączy odtwarzacz na tamtą aplikację, ale alarm Push (3 min / 0 min) i tak zadzwoni w tle.
+                Jeśli widzisz kartę na górnym pasku, ale nie ma jej na ekranie blokady, sprawdź w telefonie: <em>Ustawienia → Dźwięk i wibracje → Multimedia → Pokaż multimedia na ekranie blokady</em> (oraz wyłącz <em>Pomiń ekran blokady</em> w rozpoznawaniu twarzy).
               </p>
             </div>
 

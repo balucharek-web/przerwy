@@ -22,6 +22,24 @@ let audioEl: HTMLAudioElement | null = null;
 let activeBlobUrl: string | null = null;
 let activeDurationSec = 1800;
 let activeStartTimestampMs = 0;
+let activeParams: LockScreenPlayerParams | null = null;
+let metadataTickerId: ReturnType<typeof setInterval> | null = null;
+let lastRenderedSecond = -1;
+
+function formatMMSS(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function stopMetadataTicker() {
+  if (metadataTickerId !== null) {
+    clearInterval(metadataTickerId);
+    metadataTickerId = null;
+  }
+  lastRenderedSecond = -1;
+}
 
 function writeAscii(view: DataView, offset: number, str: string) {
   for (let i = 0; i < str.length; i++) {
@@ -125,6 +143,7 @@ function getAppBaseUrl(): string {
 function updateMediaSessionMetadata(params: {
   returnTimeLabel: string;
   durationSeconds: number;
+  elapsedSeconds?: number;
   isOverLimit?: boolean;
   isTest?: boolean;
 }) {
@@ -133,20 +152,27 @@ function updateMediaSessionMetadata(params: {
   }
 
   const appBase = getAppBaseUrl();
-  const minutesLabel = Math.max(1, Math.round(params.durationSeconds / 60));
+  const elapsed = Math.max(0, Math.floor(params.elapsedSeconds || 0));
+  const remaining = Math.max(0, Math.ceil(params.durationSeconds - elapsed));
+  const overtimeSec = Math.max(0, elapsed - Math.floor(params.durationSeconds));
+  const isOver = Boolean(params.isOverLimit) || (!params.isTest && elapsed >= params.durationSeconds);
+
+  const title = params.isTest
+    ? `🧪 Test: zostało ${formatMMSS(remaining)} • Powrót ${params.returnTimeLabel}`
+    : isOver
+    ? `🚨 Po czasie +${formatMMSS(overtimeSec)} • Wracaj!`
+    : `⏳ Zostało ${formatMMSS(remaining)} • Powrót ${params.returnTimeLabel}`;
+
+  const artist = params.isTest
+    ? `PrzerwaPro • Test bez Google Chat (${formatMMSS(elapsed)} / ${formatMMSS(params.durationSeconds)})`
+    : isOver
+    ? 'PrzerwaPro • Przekroczony limit przerwy!'
+    : `PrzerwaPro • Trwa ${formatMMSS(elapsed)} / ${formatMMSS(params.durationSeconds)}`;
 
   try {
     navigator.mediaSession.metadata = new MediaMetadata({
-      title: params.isTest
-        ? `🧪 Test licznika (${Math.round(params.durationSeconds)}s) • Powrót ${params.returnTimeLabel}`
-        : params.isOverLimit
-        ? '🚨 Przekroczony limit przerwy!'
-        : `☕ Przerwa • Powrót o ${params.returnTimeLabel}`,
-      artist: params.isTest
-        ? 'PrzerwaPro • Tryb testowy (bez Google Chat)'
-        : params.isOverLimit
-        ? 'PrzerwaPro • Wracaj na stanowisko'
-        : `PrzerwaPro • Limit tej przerwy: ${minutesLabel} min`,
+      title,
+      artist,
       album: 'Sekundowy licznik na żywo',
       artwork: [
         { src: `${appBase}/pwa-192x192.png`, sizes: '192x192', type: 'image/png' },
@@ -209,8 +235,10 @@ export function startLockScreenMediaPlayer(params: LockScreenPlayerParams): bool
     );
     const initialElapsed = Math.max(0, Math.min(durationSec - 1, Math.floor(params.elapsedSeconds || 0)));
 
+    stopMetadataTicker();
     activeDurationSec = durationSec;
     activeStartTimestampMs = params.startTimestampMs;
+    activeParams = { ...params, durationSeconds: durationSec };
 
     const wavBlob = buildSilentWavBlob(durationSec);
     activeBlobUrl = URL.createObjectURL(wavBlob);
@@ -220,29 +248,48 @@ export function startLockScreenMediaPlayer(params: LockScreenPlayerParams): bool
     el.muted = false;
     el.loop = false;
 
-    const applySeekAndMetadata = () => {
+    const getRealElapsed = () => Math.max(0, (Date.now() - activeStartTimestampMs) / 1000);
+
+    const applySeekAndMetadata = (forceMetadata = false) => {
       try {
-        const realElapsed = Math.max(
-          0,
-          Math.min(activeDurationSec - 0.5, (Date.now() - activeStartTimestampMs) / 1000)
-        );
-        if (Math.abs(el.currentTime - realElapsed) > 1.5) {
-          el.currentTime = realElapsed;
+        const realElapsed = getRealElapsed();
+        const clampedPos = Math.min(activeDurationSec - 0.5, realElapsed);
+        if (!el.paused && Math.abs(el.currentTime - clampedPos) > 1.5) {
+          el.currentTime = clampedPos;
         }
-        syncPositionState(realElapsed, activeDurationSec, !el.paused);
+        const wholeSec = Math.floor(realElapsed);
+        if (forceMetadata || wholeSec !== lastRenderedSecond) {
+          lastRenderedSecond = wholeSec;
+          updateMediaSessionMetadata({
+            returnTimeLabel: params.returnTimeLabel,
+            durationSeconds: durationSec,
+            elapsedSeconds: realElapsed,
+            isOverLimit: params.isOverLimit,
+            isTest: params.isTest,
+          });
+        }
+        syncPositionState(Math.min(activeDurationSec, realElapsed), activeDurationSec, !el.paused);
       } catch {
         // Ignore seek errors before metadata ready
       }
     };
 
+    const startMetadataTicker = () => {
+      stopMetadataTicker();
+      metadataTickerId = setInterval(() => {
+        if (!audioEl || !activeStartTimestampMs || !activeParams) {
+          stopMetadataTicker();
+          return;
+        }
+        applySeekAndMetadata(false);
+      }, 1000);
+    };
+
     const refreshSession = () => {
-      updateMediaSessionMetadata({
-        returnTimeLabel: params.returnTimeLabel,
-        durationSeconds: durationSec,
-        isOverLimit: params.isOverLimit,
-        isTest: params.isTest,
-      });
-      applySeekAndMetadata();
+      applySeekAndMetadata(true);
+      if (!el.paused) {
+        startMetadataTicker();
+      }
     };
 
     el.onloadedmetadata = () => {
@@ -258,11 +305,13 @@ export function startLockScreenMediaPlayer(params: LockScreenPlayerParams): bool
     el.onplaying = refreshSession;
 
     el.onpause = () => {
+      stopMetadataTicker();
       syncPositionState(el.currentTime || 0, activeDurationSec, false);
     };
 
-    // When the break time reaches 00:00 (end of track), keep showing 30:00 / 30:00 as overtime (or auto-clean in test mode)
+    // When the break time reaches 00:00 (end of track), keep showing overtime (or auto-clean in test mode)
     el.onended = () => {
+      stopMetadataTicker();
       if (params.isTest) {
         stopLockScreenMediaPlayer();
         if (typeof params.onEnded === 'function') {
@@ -273,6 +322,7 @@ export function startLockScreenMediaPlayer(params: LockScreenPlayerParams): bool
       updateMediaSessionMetadata({
         returnTimeLabel: params.returnTimeLabel,
         durationSeconds: durationSec,
+        elapsedSeconds: durationSec,
         isOverLimit: true,
       });
       syncPositionState(activeDurationSec, activeDurationSec, false);
@@ -283,6 +333,7 @@ export function startLockScreenMediaPlayer(params: LockScreenPlayerParams): bool
       updateMediaSessionMetadata({
         returnTimeLabel: params.returnTimeLabel,
         durationSeconds: durationSec,
+        elapsedSeconds: initialElapsed,
         isOverLimit: params.isOverLimit,
         isTest: params.isTest,
       });
@@ -339,6 +390,15 @@ export function syncLockScreenMediaPlayer(): void {
   if (!audioEl || !activeBlobUrl || !activeStartTimestampMs) return;
   try {
     const realElapsed = Math.max(0, (Date.now() - activeStartTimestampMs) / 1000);
+    if (activeParams) {
+      updateMediaSessionMetadata({
+        returnTimeLabel: activeParams.returnTimeLabel,
+        durationSeconds: activeDurationSec,
+        elapsedSeconds: realElapsed,
+        isOverLimit: activeParams.isOverLimit,
+        isTest: activeParams.isTest,
+      });
+    }
     if (realElapsed >= activeDurationSec) {
       syncPositionState(activeDurationSec, activeDurationSec, false);
       return;
@@ -356,7 +416,9 @@ export function syncLockScreenMediaPlayer(): void {
  * Immediately stops the silent audio track, frees memory, and dismisses the Android lock-screen player.
  */
 export function stopLockScreenMediaPlayer(): void {
+  stopMetadataTicker();
   activeStartTimestampMs = 0;
+  activeParams = null;
   try {
     if (audioEl) {
       audioEl.onloadedmetadata = null;
