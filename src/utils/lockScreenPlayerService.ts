@@ -15,7 +15,7 @@
  */
 
 const SAMPLE_RATE = 8000;
-const MIN_DURATION_SEC = 60;
+const MIN_DURATION_SEC = 20;
 const MAX_DURATION_SEC = 3600; // 60 min max (~28.8 MB buffer, instantly freed on Stop)
 
 let audioEl: HTMLAudioElement | null = null;
@@ -91,6 +91,7 @@ function updateMediaSessionMetadata(params: {
   returnTimeLabel: string;
   durationSeconds: number;
   isOverLimit?: boolean;
+  isTest?: boolean;
 }) {
   if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') {
     return;
@@ -101,10 +102,14 @@ function updateMediaSessionMetadata(params: {
 
   try {
     navigator.mediaSession.metadata = new MediaMetadata({
-      title: params.isOverLimit
+      title: params.isTest
+        ? `🧪 Test licznika (${Math.round(params.durationSeconds)}s) • Powrót ${params.returnTimeLabel}`
+        : params.isOverLimit
         ? '🚨 Przekroczony limit przerwy!'
         : `☕ Przerwa • Powrót o ${params.returnTimeLabel}`,
-      artist: params.isOverLimit
+      artist: params.isTest
+        ? 'PrzerwaPro • Tryb testowy (bez Google Chat)'
+        : params.isOverLimit
         ? 'PrzerwaPro • Wracaj na stanowisko'
         : `PrzerwaPro • Limit tej przerwy: ${minutesLabel} min`,
       album: 'Sekundowy licznik na żywo',
@@ -142,6 +147,8 @@ export interface LockScreenPlayerParams {
   startTimestampMs: number;
   returnTimeLabel: string;
   isOverLimit?: boolean;
+  isTest?: boolean;
+  onEnded?: () => void;
 }
 
 /**
@@ -207,6 +214,7 @@ export function startLockScreenMediaPlayer(params: LockScreenPlayerParams): bool
         returnTimeLabel: params.returnTimeLabel,
         durationSeconds: durationSec,
         isOverLimit: params.isOverLimit,
+        isTest: params.isTest,
       });
       applySeekAndMetadata();
     };
@@ -215,8 +223,15 @@ export function startLockScreenMediaPlayer(params: LockScreenPlayerParams): bool
       syncPositionState(el.currentTime || 0, activeDurationSec, false);
     };
 
-    // When the break time reaches 00:00 (end of track), keep showing 30:00 / 30:00 as overtime
+    // When the break time reaches 00:00 (end of track), keep showing 30:00 / 30:00 as overtime (or auto-clean in test mode)
     el.onended = () => {
+      if (params.isTest) {
+        stopLockScreenMediaPlayer();
+        if (typeof params.onEnded === 'function') {
+          params.onEnded();
+        }
+        return;
+      }
       updateMediaSessionMetadata({
         returnTimeLabel: params.returnTimeLabel,
         durationSeconds: durationSec,
@@ -231,6 +246,7 @@ export function startLockScreenMediaPlayer(params: LockScreenPlayerParams): bool
         returnTimeLabel: params.returnTimeLabel,
         durationSeconds: durationSec,
         isOverLimit: params.isOverLimit,
+        isTest: params.isTest,
       });
 
       const safeSetHandler = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
@@ -336,4 +352,25 @@ export function stopLockScreenMediaPlayer(): void {
 
 export function isLockScreenMediaPlayerActive(): boolean {
   return Boolean(audioEl && activeBlobUrl && !audioEl.paused);
+}
+
+/**
+ * Starts a safe local test of the lock-screen Media Player (default 30 seconds)
+ * without starting a real break or sending anything to Google Chat / Sheets / Push.
+ */
+export function startLockScreenPlayerTest(durationSeconds = 30, onEnded?: () => void): boolean {
+  const safeDuration = Math.max(20, Math.min(120, Math.round(durationSeconds)));
+  const nowMs = Date.now();
+  const endDate = new Date(nowMs + safeDuration * 1000);
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const returnTimeLabel = `${pad2(endDate.getHours())}:${pad2(endDate.getMinutes())}`;
+
+  return startLockScreenMediaPlayer({
+    durationSeconds: safeDuration,
+    elapsedSeconds: 0,
+    startTimestampMs: nowMs,
+    returnTimeLabel,
+    isTest: true,
+    onEnded,
+  });
 }

@@ -27,10 +27,13 @@ import {
   Check,
   RefreshCw,
   Sparkles,
+  Play,
+  Square,
 } from 'lucide-react';
 import { useBreaks } from '../context/BreakContext';
 import { addBreakToAndroidCalendar } from '../utils/calendarService';
 import { ALARM_SOUND_PRESETS } from '../utils/audioAlert';
+import { startLockScreenPlayerTest, stopLockScreenMediaPlayer } from '../utils/lockScreenPlayerService';
 import type { AlarmSoundPreset } from '../types';
 
 interface SettingsModalProps {
@@ -44,6 +47,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
   const {
     settings,
     updateSettings,
+    activeBreak,
     testWebhook,
     testSoundAlarm,
     clearTodayBreaks,
@@ -113,6 +117,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
 
   // Built-in Lock-Screen Live Second-by-Second Timer (Media Session API)
   const [lockScreenPlayerEnabled, setLockScreenPlayerEnabled] = useState(settings.lockScreenPlayerEnabled !== false);
+  const [lockPlayerTestEndsAt, setLockPlayerTestEndsAt] = useState<number | null>(null);
+  const [lockPlayerTestRemainingSec, setLockPlayerTestRemainingSec] = useState<number>(0);
+
+  useEffect(() => {
+    if (!lockPlayerTestEndsAt) {
+      setLockPlayerTestRemainingSec(0);
+      return;
+    }
+    const tick = () => {
+      const rem = Math.max(0, Math.ceil((lockPlayerTestEndsAt - Date.now()) / 1000));
+      setLockPlayerTestRemainingSec(rem);
+      if (rem <= 0) {
+        setLockPlayerTestEndsAt(null);
+      }
+    };
+    tick();
+    const interval = setInterval(tick, 500);
+    return () => clearInterval(interval);
+  }, [lockPlayerTestEndsAt]);
+
+  const handleStartLockScreenTest = () => {
+    if (activeBreak) return;
+    const testDurationSec = 30;
+    const started = startLockScreenPlayerTest(testDurationSec, () => {
+      setLockPlayerTestEndsAt(null);
+    });
+    if (started) {
+      setLockPlayerTestEndsAt(Date.now() + testDurationSec * 1000);
+    }
+  };
+
+  const handleStopLockScreenTest = () => {
+    stopLockScreenMediaPlayer();
+    setLockPlayerTestEndsAt(null);
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -790,6 +829,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
               <p className="text-slate-400">
                 Wskazówka: jeśli w trakcie przerwy włączysz YouTube lub Spotify, Android przełączy odtwarzacz na tamtą aplikację, ale alarm Push (3 min / 0 min) i tak zadzwoni w tle.
               </p>
+            </div>
+
+            {/* Bezpieczny test licznika (30s) bez wysyłania czegokolwiek na Google Chat */}
+            <div className="space-y-2 pt-0.5">
+              {lockPlayerTestRemainingSec > 0 ? (
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={handleStopLockScreenTest}
+                    className="w-full py-2.5 px-3 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer active:scale-95"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                    <span>Zatrzymaj test (pozostało {lockPlayerTestRemainingSec}s)</span>
+                  </button>
+                  <div className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-200 text-[11px] flex items-start gap-2 animate-in fade-in">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    <p className="leading-relaxed">
+                      <strong>Test działa ({lockPlayerTestRemainingSec}s)!</strong> Zablokuj teraz ekran przyciskiem zasilania i sprawdź licznik. Nic nie zostało wysłane na Google Chat.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleStartLockScreenTest}
+                  disabled={Boolean(activeBreak)}
+                  className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-slate-950 text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-40 active:scale-95 shadow-sm"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>
+                    {activeBreak
+                      ? 'Test niedostępny w trakcie aktywnej przerwy'
+                      : 'Testuj licznik na ekranie blokady (30s, bez Chatu)'}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
 
