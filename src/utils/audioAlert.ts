@@ -1,4 +1,5 @@
 // Web Audio API Synthesizer and Background Audio Keep-Alive for Mobile/Android/iOS Lock Screen
+import type { AlarmSoundPreset } from '../types';
 
 let audioCtx: AudioContext | null = null;
 
@@ -75,16 +76,62 @@ export function stopBackgroundKeepAlive() {
   }
 }
 
+export interface AlarmSoundOption {
+  id: AlarmSoundPreset;
+  name: string;
+  description: string;
+}
+
+export const ALARM_SOUND_PRESETS: AlarmSoundOption[] = [
+  { id: 'classic', name: 'Klasyczny dzwonek', description: 'Ciepły podwójny sygnał' },
+  { id: 'bell', name: 'Krystaliczny dzwonek', description: 'Wyraźny dzwonek recepcyjny' },
+  { id: 'digital', name: 'Cyfrowy zegarek', description: 'Szybkie, ostre pikanie' },
+  { id: 'radar', name: 'Radar', description: 'Mocny impuls jak w telefonie' },
+  { id: 'melody', name: 'Przyjazna melodia', description: 'Delikatny akord muzyczny' },
+  { id: 'siren', name: 'Alarm halowy', description: 'Bardzo głośny na halę' },
+];
+
+function playEnvelopeTone(
+  ctx: AudioContext,
+  freq: number,
+  start: number,
+  duration: number,
+  vol: number,
+  type: OscillatorType = 'sine',
+  gainScale = 0.45,
+  endFreq?: number
+) {
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, start);
+  if (endFreq !== undefined) {
+    osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), start + duration * 0.85);
+  }
+
+  const targetGain = Math.max(0.001, gainScale * vol);
+  gain.gain.setValueAtTime(0.001, start);
+  gain.gain.exponentialRampToValueAtTime(targetGain, start + Math.min(0.03, duration * 0.2));
+  gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
+
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+
+  osc.start(start);
+  osc.stop(start + duration + 0.02);
+}
+
 /**
- * Plays a distinct 3-minute warning alarm (two-tone chime sequence) with volume control
+ * Plays a distinct 3-minute warning alarm using the selected sound preset and volume
  */
-export function playWarningAlarm(volume: number = 80) {
+export function playWarningAlarm(volume: number = 80, preset: AlarmSoundPreset = 'classic') {
   const vol = normalizeVolume(volume);
   if (vol <= 0) return;
 
   try {
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('app-sound', { detail: { type: 'warning', volume, timestamp: Date.now() } }));
+      window.dispatchEvent(new CustomEvent('app-sound', { detail: { type: 'warning', volume, preset, timestamp: Date.now() } }));
     }
     const ctx = getAudioContext();
     if (ctx.state === 'suspended') {
@@ -92,36 +139,60 @@ export function playWarningAlarm(volume: number = 80) {
     }
     const now = ctx.currentTime;
 
-    const playTone = (freq: number, start: number, duration: number, type: OscillatorType = 'sine') => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
+    switch (preset) {
+      case 'bell': {
+        // Bright harmonic reception bell (3 clear strikes)
+        [0, 0.48, 0.96].forEach((offset) => {
+          playEnvelopeTone(ctx, 1318.5, now + offset, 0.42, vol, 'sine', 0.42);
+          playEnvelopeTone(ctx, 2637, now + offset, 0.25, vol, 'sine', 0.22);
+          playEnvelopeTone(ctx, 3951, now + offset, 0.14, vol, 'triangle', 0.1);
+        });
+        break;
+      }
+      case 'digital': {
+        // Crisp wristwatch double-beeps
+        [0, 0.14, 0.52, 0.66, 1.04, 1.18].forEach((offset) => {
+          playEnvelopeTone(ctx, 2400, now + offset, 0.09, vol, 'square', 0.26);
+        });
+        break;
+      }
+      case 'radar': {
+        // Resonant radar sonar pulses
+        [0, 0.45, 0.9].forEach((offset) => {
+          playEnvelopeTone(ctx, 880, now + offset, 0.34, vol, 'triangle', 0.45, 1320);
+          playEnvelopeTone(ctx, 1760, now + offset + 0.04, 0.24, vol, 'sine', 0.25, 1320);
+        });
+        break;
+      }
+      case 'melody': {
+        // Pleasant major arpeggio chime (C5-E5-G5-C6)
+        const notes = [523.25, 659.25, 783.99, 1046.5];
+        notes.forEach((freq, idx) => {
+          playEnvelopeTone(ctx, freq, now + idx * 0.18, 0.38, vol, 'sine', 0.42);
+        });
+        playEnvelopeTone(ctx, 1046.5, now + 0.85, 0.55, vol, 'triangle', 0.38);
+        break;
+      }
+      case 'siren': {
+        // High-visibility dual-tone industrial alert
+        [0, 0.42, 0.84].forEach((offset) => {
+          playEnvelopeTone(ctx, 980, now + offset, 0.18, vol, 'sawtooth', 0.35);
+          playEnvelopeTone(ctx, 1320, now + offset + 0.19, 0.18, vol, 'sawtooth', 0.35);
+        });
+        break;
+      }
+      case 'classic':
+      default: {
+        playEnvelopeTone(ctx, 784, now + 0.0, 0.35, vol, 'triangle', 0.45); // G5
+        playEnvelopeTone(ctx, 1046, now + 0.25, 0.45, vol, 'sine', 0.45);   // C6
+        playEnvelopeTone(ctx, 784, now + 0.7, 0.35, vol, 'triangle', 0.45);
+        playEnvelopeTone(ctx, 1046, now + 0.95, 0.45, vol, 'sine', 0.45);
+        playEnvelopeTone(ctx, 880, now + 1.4, 0.4, vol, 'triangle', 0.45);  // A5
+        playEnvelopeTone(ctx, 1174, now + 1.7, 0.6, vol, 'sine', 0.45);     // D6
+        break;
+      }
+    }
 
-      osc.type = type;
-      osc.frequency.setValueAtTime(freq, start);
-
-      const targetGain = Math.max(0.001, 0.45 * vol);
-      gain.gain.setValueAtTime(0.001, start);
-      gain.gain.exponentialRampToValueAtTime(targetGain, start + 0.05);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-
-      osc.start(start);
-      osc.stop(start + duration);
-    };
-
-    // Sequence: 3 pairs of bell notes (784Hz -> 1046Hz -> 1174Hz)
-    playTone(784, now + 0.0, 0.35, 'triangle'); // G5
-    playTone(1046, now + 0.25, 0.45, 'sine');   // C6
-
-    playTone(784, now + 0.7, 0.35, 'triangle');
-    playTone(1046, now + 0.95, 0.45, 'sine');
-
-    playTone(880, now + 1.4, 0.4, 'triangle');  // A5
-    playTone(1174, now + 1.7, 0.6, 'sine');     // D6
-
-    // Vibrate device if supported
     if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
       try {
         navigator.vibrate([250, 100, 250, 100, 450]);
@@ -135,15 +206,15 @@ export function playWarningAlarm(volume: number = 80) {
 }
 
 /**
- * Plays an urgent limit-reached alarm (when break limit is 0 / fully used) with volume control
+ * Plays an urgent limit-reached alarm (when break limit is 0 / fully used) with selected preset & volume
  */
-export function playLimitReachedAlarm(volume: number = 80) {
+export function playLimitReachedAlarm(volume: number = 80, preset: AlarmSoundPreset = 'classic') {
   const vol = normalizeVolume(volume);
   if (vol <= 0) return;
 
   try {
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('app-sound', { detail: { type: 'limit', volume, timestamp: Date.now() } }));
+      window.dispatchEvent(new CustomEvent('app-sound', { detail: { type: 'limit', volume, preset, timestamp: Date.now() } }));
     }
     const ctx = getAudioContext();
     if (ctx.state === 'suspended') {
@@ -151,24 +222,57 @@ export function playLimitReachedAlarm(volume: number = 80) {
     }
     const now = ctx.currentTime;
 
-    for (let i = 0; i < 5; i++) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      const startTime = now + i * 0.28;
-
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(950, startTime);
-      osc.frequency.exponentialRampToValueAtTime(450, startTime + 0.18);
-
-      const targetGain = Math.max(0.001, 0.4 * vol);
-      gain.gain.setValueAtTime(targetGain, startTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.22);
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-
-      osc.start(startTime);
-      osc.stop(startTime + 0.24);
+    switch (preset) {
+      case 'bell': {
+        // Rapid 5-strike urgent bell
+        for (let i = 0; i < 5; i++) {
+          const offset = i * 0.26;
+          playEnvelopeTone(ctx, 1568, now + offset, 0.24, vol, 'sine', 0.48);
+          playEnvelopeTone(ctx, 3136, now + offset, 0.16, vol, 'triangle', 0.26);
+        }
+        break;
+      }
+      case 'digital': {
+        // Urgent 4-beep stopwatch burst x2
+        [0, 0.11, 0.22, 0.33, 0.65, 0.76, 0.87, 0.98].forEach((offset) => {
+          playEnvelopeTone(ctx, 2800, now + offset, 0.08, vol, 'square', 0.32);
+        });
+        break;
+      }
+      case 'radar': {
+        // Fast insistent radar pulse
+        for (let i = 0; i < 5; i++) {
+          const offset = i * 0.28;
+          playEnvelopeTone(ctx, 1100, now + offset, 0.22, vol, 'sawtooth', 0.34, 1650);
+          playEnvelopeTone(ctx, 880, now + offset + 0.03, 0.2, vol, 'triangle', 0.38, 1320);
+        }
+        break;
+      }
+      case 'melody': {
+        // Urgent ascending-descending chime fanfare
+        const notes = [659.25, 783.99, 1046.5, 1318.5, 1046.5, 1318.5];
+        notes.forEach((freq, idx) => {
+          playEnvelopeTone(ctx, freq, now + idx * 0.15, 0.28, vol, 'triangle', 0.48);
+        });
+        break;
+      }
+      case 'siren': {
+        // Full alternating warehouse siren
+        for (let i = 0; i < 4; i++) {
+          const offset = i * 0.36;
+          playEnvelopeTone(ctx, 850, now + offset, 0.17, vol, 'sawtooth', 0.45, 1450);
+          playEnvelopeTone(ctx, 1450, now + offset + 0.18, 0.17, vol, 'sawtooth', 0.45, 850);
+        }
+        break;
+      }
+      case 'classic':
+      default: {
+        for (let i = 0; i < 5; i++) {
+          const startTime = now + i * 0.28;
+          playEnvelopeTone(ctx, 950, startTime, 0.22, vol, 'sawtooth', 0.4, 450);
+        }
+        break;
+      }
     }
 
     if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {

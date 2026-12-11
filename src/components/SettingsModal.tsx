@@ -30,6 +30,8 @@ import {
 } from 'lucide-react';
 import { useBreaks } from '../context/BreakContext';
 import { addBreakToAndroidCalendar } from '../utils/calendarService';
+import { ALARM_SOUND_PRESETS } from '../utils/audioAlert';
+import type { AlarmSoundPreset } from '../types';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -76,6 +78,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
   const [resetHour, setResetHour] = useState(settings.resetHour);
   const [soundAlerts, setSoundAlerts] = useState(settings.soundAlertsEnabled);
   const [alarmVolume, setAlarmVolume] = useState(settings.alarmVolume ?? 80);
+  const [alarmSoundPreset, setAlarmSoundPreset] = useState<AlarmSoundPreset>(settings.alarmSoundPreset ?? 'classic');
   const [simpleChatMessages, setSimpleChatMessages] = useState(settings.simpleChatMessages ?? true);
   const [startMessageText, setStartMessageText] = useState(settings.startMessageText || 'start');
   const [stopMessageText, setStopMessageText] = useState(settings.stopMessageText || 'stop');
@@ -116,11 +119,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
     setResetHour(settings.resetHour);
     setSoundAlerts(settings.soundAlertsEnabled);
     setAlarmVolume(settings.alarmVolume ?? 80);
+    setAlarmSoundPreset(settings.alarmSoundPreset ?? 'classic');
     setGoogleSheetsUrl(settings.googleSheetsUrl || '');
     setOneSignalEnabled(settings.oneSignalEnabled !== false);
     setOneSignalAppId(settings.oneSignalAppId || '');
     setOneSignalProxyUrl(settings.oneSignalProxyUrl || '');
-  }, [isOpen, settings.googleChatUserName, settings.dailyAllowanceMinutes, settings.warningMinutesBeforeEnd, settings.resetHour, settings.soundAlertsEnabled, settings.alarmVolume, settings.googleSheetsUrl, settings.oneSignalEnabled, settings.oneSignalAppId, settings.oneSignalProxyUrl]);
+  }, [isOpen, settings.googleChatUserName, settings.dailyAllowanceMinutes, settings.warningMinutesBeforeEnd, settings.resetHour, settings.soundAlertsEnabled, settings.alarmVolume, settings.alarmSoundPreset, settings.googleSheetsUrl, settings.oneSignalEnabled, settings.oneSignalAppId, settings.oneSignalProxyUrl]);
 
   const handleTestGoogleChat = async () => {
     setIsTestingWebhook(true);
@@ -237,6 +241,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
       updateSettings({
         googleChatUserName: userName.trim() || 'Pracownik',
         oneSignalEnabled,
+        soundAlertsEnabled: soundAlerts,
+        alarmVolume: Number(alarmVolume),
+        alarmSoundPreset,
       });
     } else {
       updateSettings({
@@ -246,6 +253,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
         resetHour: resetHour || '00:00',
         soundAlertsEnabled: soundAlerts,
         alarmVolume: Number(alarmVolume),
+        alarmSoundPreset,
         browserNotificationsEnabled: false,
         vibrateEnabled,
         vibrationIntensity,
@@ -596,10 +604,142 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
 
               {oneSignalStatus.optedIn && !isAdmin && (
                 <p className="text-[10px] text-slate-400 leading-relaxed">
-                  Wskazówka: gdy przyjdzie powiadomienie, przytrzymaj je palcem → <em>Ustawienia</em> → <em>Dźwięk</em>, aby ustawić głośny dzwonek.
+                  Wskazówka: gdy przyjdzie powiadomienie, przytrzymaj je palcem → <em>Ustawienia</em> → <em>Dźwięk</em>, aby ustawić głośny dzwonek w telefonie.
                 </p>
               )}
             </div>
+          </div>
+
+          {/* Section D: Dźwięk alarmu w aplikacji (widoczne dla każdego użytkownika) */}
+          <div className="p-4 rounded-2xl bg-gradient-to-br from-amber-950/30 via-slate-900 to-slate-900 border border-amber-500/30 space-y-3 shadow-lg">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center shrink-0">
+                  {soundAlerts && alarmVolume > 0 ? (
+                    <Volume2 className="w-4 h-4" />
+                  ) : (
+                    <VolumeX className="w-4 h-4 text-slate-400" />
+                  )}
+                </div>
+                <div>
+                  <h4 className="text-xs font-bold text-white">Dźwięk alarmu w aplikacji</h4>
+                  <p className="text-[10px] text-slate-400">
+                    Wybierz sygnał ostrzegawczy (3 min i koniec przerwy) — kliknij, aby odsłuchać
+                  </p>
+                </div>
+              </div>
+
+              <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={soundAlerts}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setSoundAlerts(checked);
+                    updateSettings({ soundAlertsEnabled: checked });
+                  }}
+                  className="sr-only peer"
+                />
+                <div className="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-amber-500"></div>
+              </label>
+            </div>
+
+            {soundAlerts && (
+              <div className="space-y-3 pt-1">
+                {/* 6 selectable alarm presets */}
+                <div className="grid grid-cols-2 gap-2">
+                  {ALARM_SOUND_PRESETS.map((sound) => {
+                    const isSelected = alarmSoundPreset === sound.id;
+                    return (
+                      <button
+                        key={sound.id}
+                        type="button"
+                        onClick={() => {
+                          setAlarmSoundPreset(sound.id);
+                          updateSettings({ alarmSoundPreset: sound.id });
+                          testSoundAlarm('warning', alarmVolume > 0 ? alarmVolume : 80, sound.id);
+                        }}
+                        className={`text-left p-2.5 rounded-xl border transition cursor-pointer active:scale-[0.98] ${
+                          isSelected
+                            ? 'bg-amber-500/15 border-amber-400/70 shadow-sm shadow-amber-500/10'
+                            : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 hover:bg-slate-800/70'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className={`text-[11px] font-bold leading-tight ${isSelected ? 'text-amber-300' : 'text-slate-200'}`}>
+                            {sound.name}
+                          </span>
+                          {isSelected ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          ) : (
+                            <Volume2 className="w-3 h-3 text-slate-500 shrink-0" />
+                          )}
+                        </div>
+                        <span className="text-[10px] text-slate-400 block mt-0.5 leading-snug">
+                          {sound.description}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Volume slider */}
+                <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-300 font-medium flex items-center gap-1.5 text-[11px]">
+                      {alarmVolume === 0 ? (
+                        <VolumeX className="w-3.5 h-3.5 text-rose-400" />
+                      ) : alarmVolume < 50 ? (
+                        <Volume1 className="w-3.5 h-3.5 text-amber-400" />
+                      ) : (
+                        <Volume2 className="w-3.5 h-3.5 text-amber-400" />
+                      )}
+                      <span>Głośność</span>
+                    </span>
+                    <span className="text-amber-400 font-mono font-bold text-[11px]">
+                      {alarmVolume}%
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <VolumeX className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      step="5"
+                      value={alarmVolume}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setAlarmVolume(val);
+                        updateSettings({ alarmVolume: val });
+                      }}
+                      className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                    />
+                    <Volume2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  </div>
+                </div>
+
+                {/* Test warning vs final sound */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => testSoundAlarm('warning', alarmVolume, alarmSoundPreset)}
+                    className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 text-[11px] font-semibold transition cursor-pointer active:scale-95"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                    <span>Test 3 min</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => testSoundAlarm('final', alarmVolume, alarmSoundPreset)}
+                    className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-rose-300 border border-slate-700 text-[11px] font-semibold transition cursor-pointer active:scale-95"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                    <span>Test 0 min (koniec)</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* ===================================================================== */}
@@ -1128,68 +1268,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
             </div>
 
             <div className="flex flex-col gap-2 pt-1">
-              <label className="flex items-center gap-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={soundAlerts}
-                  onChange={(e) => setSoundAlerts(e.target.checked)}
-                  className="rounded border-slate-700 text-amber-500 focus:ring-0 w-4 h-4 bg-slate-800"
-                />
-                <span className="text-slate-300 font-medium">Dźwięki alarmów przez głośnik / słuchawki</span>
-              </label>
-
-              {soundAlerts && (
-                <div className="p-3 rounded-xl bg-slate-800/60 border border-slate-700/80 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-300 font-medium flex items-center gap-2 text-xs">
-                      {alarmVolume === 0 ? (
-                        <VolumeX className="w-4 h-4 text-rose-400" />
-                      ) : alarmVolume < 50 ? (
-                        <Volume1 className="w-4 h-4 text-amber-400" />
-                      ) : (
-                        <Volume2 className="w-4 h-4 text-amber-400" />
-                      )}
-                      <span>Głośność dźwięków i alarmów</span>
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <span className="text-amber-400 font-mono font-bold text-xs bg-slate-900 px-2 py-0.5 rounded-lg border border-slate-700">
-                        {alarmVolume}%
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const newVol = alarmVolume === 0 ? 80 : 0;
-                          setAlarmVolume(newVol);
-                        }}
-                        className="text-[10px] text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-700/50 hover:bg-slate-700 transition"
-                      >
-                        {alarmVolume === 0 ? 'Włącz dźwięk' : 'Wycisz'}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-3 pt-1">
-                    <VolumeX className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                    <input
-                      type="range"
-                      min="0"
-                      max="100"
-                      step="5"
-                      value={alarmVolume}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        setAlarmVolume(val);
-                      }}
-                      className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-amber-500"
-                    />
-                    <Volume2 className="w-4 h-4 text-amber-400 shrink-0" />
-                  </div>
-                  <span className="text-[10px] text-slate-400 block">
-                    Reguluje siłę głośności alarmu 3 minuty przed końcem oraz alarmu o wykorzystaniu 30 minut.
-                  </span>
-                </div>
-              )}
-
               {/* Vibration Settings subsection */}
               <div className="p-3 rounded-xl bg-slate-800/60 border border-slate-700/80 space-y-3">
                 <div className="flex items-center justify-between">
@@ -1316,30 +1394,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
               </label>
             </div>
 
-            {/* Test buttons for in-app audio */}
-            <div className="space-y-2 pt-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => testSoundAlarm('warning', alarmVolume)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-400 border border-slate-700 text-xs transition cursor-pointer"
-                >
-                  <Volume2 className="w-3.5 h-3.5" />
-                  <span>Testuj dźwięk 3 min</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => testSoundAlarm('final', alarmVolume)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-rose-400 border border-slate-700 text-xs transition cursor-pointer"
-                >
-                  <Volume2 className="w-3.5 h-3.5" />
-                  <span>Testuj dźwięk 0 min</span>
-                </button>
-              </div>
-              <p className="text-[10px] text-slate-500">
-                Powiadomienia w tle i na ekranie blokady obsługiwane są wyłącznie przez prawdziwe powiadomienia Push (OneSignal) w sekcji powyżej.
-              </p>
-            </div>
+            <p className="text-[10px] text-slate-500">
+              Powiadomienia w tle i na ekranie blokady obsługiwane są wyłącznie przez prawdziwe powiadomienia Push (OneSignal) w sekcji powyżej.
+            </p>
           </div>
 
           {/* Section 3: Google Chat Webhook */}

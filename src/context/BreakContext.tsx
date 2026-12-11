@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useRef, useState, useMemo } from 'react';
-import { BreakRecord, UserSettings, WebhookLog, DayBreakSummary } from '../types';
+import { AlarmSoundPreset, BreakRecord, UserSettings, WebhookLog, DayBreakSummary } from '../types';
 import { getDayKey } from '../utils/dateUtils';
 import { 
   playWarningAlarm, 
@@ -71,7 +71,7 @@ interface BreakContextType {
   clearTodayBreaks: () => void;
   clearAllHistory: () => void;
   testWebhook: () => Promise<WebhookLog>;
-  testSoundAlarm: (type: 'warning' | 'final', volume?: number) => void;
+  testSoundAlarm: (type: 'warning' | 'final', volume?: number, preset?: AlarmSoundPreset) => void;
   testVibration: (type?: 'tick' | 'warning' | 'lock' | 'strong') => boolean;
   lastWebhookStatus: { status: 'idle' | 'sending' | 'success' | 'error'; message: string };
   exportDataJSON: () => string;
@@ -120,6 +120,7 @@ const DEFAULT_SETTINGS: UserSettings = {
   googleChatUserName: 'Pracownik',
   soundAlertsEnabled: true,
   alarmVolume: 80,
+  alarmSoundPreset: 'classic',
   browserNotificationsEnabled: false,
   vibrateEnabled: true,
   vibrationIntensity: 'turbo',
@@ -816,7 +817,7 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     ) {
       warningAlarmFiredRef.current = true;
       if (settings.soundAlertsEnabled) {
-        playWarningAlarm(settings.alarmVolume ?? 80);
+        playWarningAlarm(settings.alarmVolume ?? 80, settings.alarmSoundPreset ?? 'classic');
       }
       if (settings.vibrateEnabled !== false) {
         triggerWarningVibration();
@@ -827,7 +828,7 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (remainingSeconds <= 0 && !limitAlarmFiredRef.current) {
       limitAlarmFiredRef.current = true;
       if (settings.soundAlertsEnabled) {
-        playLimitReachedAlarm(settings.alarmVolume ?? 80);
+        playLimitReachedAlarm(settings.alarmVolume ?? 80, settings.alarmSoundPreset ?? 'classic');
       }
       if (settings.vibrateEnabled !== false) {
         triggerLimitReachedVibration();
@@ -1332,12 +1333,13 @@ export const BreakProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  const testSoundAlarm = (type: 'warning' | 'final', volume?: number) => {
+  const testSoundAlarm = (type: 'warning' | 'final', volume?: number, preset?: AlarmSoundPreset) => {
     const vol = volume !== undefined ? volume : (settings.alarmVolume ?? 80);
+    const soundPreset = preset ?? settings.alarmSoundPreset ?? 'classic';
     if (type === 'warning') {
-      playWarningAlarm(vol);
+      playWarningAlarm(vol, soundPreset);
     } else {
-      playLimitReachedAlarm(vol);
+      playLimitReachedAlarm(vol, soundPreset);
     }
   };
 

@@ -320,7 +320,7 @@ function handleOneSignalSchedule_(data) {
       null,
       '☕ Przerwa w toku • Powrót o ' + safeReturnTime,
       (safeStartTime ? ('Start: ' + safeStartTime + ' • ') : '') +
-        'Pozostało: ' + safeRemainingMin + ' min. Alarm załączy się ' + safeWarningMin + ' min przed końcem.',
+        'Limit przerwy: ' + safeRemainingMin + ' min. Alarm załączy się ' + safeWarningMin + ' min przed końcem.',
       'przerwapro-status',
       true
     );

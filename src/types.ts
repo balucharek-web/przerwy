@@ -7,6 +7,8 @@ export interface BreakRecord {
   dayKey: string; // YYYY-MM-DD representing the assigned work day
 }
 
+export type AlarmSoundPreset = 'classic' | 'bell' | 'digital' | 'radar' | 'melody' | 'siren';
+
 export interface UserSettings {
   dailyAllowanceMinutes: number; // default 30
   warningMinutesBeforeEnd: number; // default 3 (alarm 3 min before end)
@@ -15,6 +17,7 @@ export interface UserSettings {
   googleChatUserName: string;
   soundAlertsEnabled: boolean;
   alarmVolume?: number; // 0 to 100, default 80
+  alarmSoundPreset?: AlarmSoundPreset; // default 'classic'
   browserNotificationsEnabled: boolean;
   vibrateEnabled: boolean;
   vibrationIntensity?: 'turbo' | 'strong' | 'light'; // default 'turbo': maximum vibration power for Motorola & thick pockets

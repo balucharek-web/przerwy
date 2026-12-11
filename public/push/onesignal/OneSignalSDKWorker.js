@@ -1,7 +1,8 @@
 // PrzerwaPro OneSignal Service Worker
 // Opcja 4: Powiadomienie START ("Przerwa w toku • Powrót o HH:MM") przychodzi po cichu
-// (bez dźwięku i wibracji), natomiast alarmy 3 min, 0 min, +5 min oraz Test Push
-// grają pełnym głośnym dźwiękiem systemowym i wibracją.
+// (bez dźwięku i wibracji) oraz zamienia "Pozostało: X min" na "Limit tej przerwy: X min",
+// żeby tekst na pasku nigdy nie sprawiał wrażenia zamrożonego licznika.
+// Alarmy 3 min, 0 min, +5 min oraz Test Push grają pełnym głośnym dźwiękiem systemowym.
 (function () {
   try {
     var proto = self.ServiceWorkerRegistration && self.ServiceWorkerRegistration.prototype;
@@ -22,6 +23,9 @@
           opts.renotify = false;
           if ('vibrate' in opts) {
             delete opts.vibrate;
+          }
+          if (typeof opts.body === 'string' && opts.body.indexOf('Pozostało:') !== -1) {
+            opts.body = opts.body.replace('Pozostało:', 'Limit przerwy:');
           }
         }
         return originalShowNotification.call(this, title, opts);
